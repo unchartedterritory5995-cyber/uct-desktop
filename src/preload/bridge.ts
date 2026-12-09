@@ -21,12 +21,12 @@ export function toAppUpdate(u: unknown): AppUpdate {
   return typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) ? { version: v } : null
 }
 
-/** Only `{ free, total }` (two finite byte counts, free <= total) or null reaches the page. */
+/** Only `{ free, total, at }` (two finite byte counts, free <= total, and the measure's finite time) or null reaches the page. */
 export function toDiskSpacePage(d: unknown): DiskSpace {
   if (!d || typeof d !== 'object') return null
-  const { free, total } = d as { free?: unknown; total?: unknown }
-  if (typeof free !== 'number' || typeof total !== 'number' || !Number.isFinite(free) || !Number.isFinite(total)) return null
-  return free >= 0 && total > 0 && free <= total ? { free, total } : null
+  const { free, total, at } = d as { free?: unknown; total?: unknown; at?: unknown }
+  if (typeof free !== 'number' || typeof total !== 'number' || typeof at !== 'number' || !Number.isFinite(free) || !Number.isFinite(total) || !Number.isFinite(at)) return null
+  return free >= 0 && total > 0 && free <= total ? { free, total, at } : null
 }
 
 /** The error page's own tiny bridge: just `retry`, and only on the app-shell origin. */

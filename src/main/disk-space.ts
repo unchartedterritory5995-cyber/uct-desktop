@@ -19,14 +19,14 @@ export interface DiskSpaceDeps {
   ttlMs?: number
 }
 
-/** `{ free, total }` in bytes from one statfs answer, or null when it is not a real measure. `free` is what this
- * user may still write (bavail, not bfree: the blocks reserved for the system are not ours). */
-export function toDiskSpace(s: StatfsLike | null | undefined): DiskSpace {
+/** `{ free, total, at }` (bytes, bytes, ms) from one statfs answer taken at `at`, or null when it is not a real measure.
+ * `free` is what this user may still write (bavail, not bfree: the blocks reserved for the system are not ours). */
+export function toDiskSpace(s: StatfsLike | null | undefined, at: number): DiskSpace {
   if (!s) return null
   const bsize = Number(s.bsize), bavail = Number(s.bavail), blocks = Number(s.blocks)
   const free = bavail * bsize, total = blocks * bsize
-  if (!Number.isSafeInteger(free) || !Number.isSafeInteger(total) || free < 0 || total <= 0 || free > total) return null
-  return { free, total }
+  if (!Number.isSafeInteger(free) || !Number.isSafeInteger(total) || free < 0 || total <= 0 || free > total || !Number.isFinite(at)) return null
+  return { free, total, at }
 }
 
 /** The free disk of the volume holding `path`, measured at most once per `ttlMs` (askers inside that window, and
@@ -41,7 +41,7 @@ export function createDiskSpace({ path, statfs: stat = statfs as unknown as (p: 
     // every step after this line runs in a later microtask, so `running` is set before it is cleared
     const p: Promise<DiskSpace> = Promise.resolve()
       .then(() => stat(path))
-      .then((s) => toDiskSpace(s))
+      .then((s) => toDiskSpace(s, now()))   // `at`: the moment statfs answered
       .catch(() => null)
       .then((value) => {
         last = { at: now(), value }

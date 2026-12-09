@@ -36,8 +36,10 @@ export type Unsubscribe = () => void
 /** A downloaded app update waiting to install, or null when there is none (or it was withdrawn). */
 export type AppUpdate = { version: string } | null
 /** The free and total bytes of the volume holding the app's data (the site's storage lives there), or null when the
- * shell could not measure it. The website's device store keeps a floor of it free; null means unknown = no floor. */
-export type DiskSpace = { free: number; total: number } | null
+ * shell could not measure it. The website's device store keeps a floor of it free; null means unknown = no floor.
+ * `at`: when statfs answered (ms since the epoch, the main process's clock). A cached answer repeats its `at`, so the
+ * page's store can tell an old measure from a new one and never lets an old one reset what it has written since. */
+export type DiskSpace = { free: number; total: number; at: number } | null
 
 export interface UctDesktop {
   bridgeVersion: number
