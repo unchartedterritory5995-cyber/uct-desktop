@@ -25,6 +25,7 @@ import { createAppUpdateHub } from './app-update'
 import { classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
 import { createLaunchTiming } from './launch-timing'
 import { createLastPage } from './last-page'
+import { createDiskSpace } from './disk-space'
 import { parseBounds } from './windows/main-window'
 import { performance } from 'node:perf_hooks'
 import { loadRegisterRestart, registerOsRestart, restartedByWindows } from './os-restart'
@@ -191,6 +192,8 @@ if (!app.requestSingleInstanceLock()) {
         else if (name === 'desk_restored') telemetry?.noteDeskRestored()
       },
       getAppUpdate: () => updateHub.get(),
+      // the website's device store keeps a floor of this volume free (its own storage lives in userData)
+      getDiskSpace: createDiskSpace({ path: app.getPath('userData') }),
       // The normal quit first (onBeforeQuit, unsaved-text prompt, Stay cancels); will-quit installs.
       onRestartToUpdate: () => {
         if (!updateHub.requestRestart()) return
