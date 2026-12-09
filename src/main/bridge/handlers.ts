@@ -1,4 +1,4 @@
-import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type SiteEvent } from '../../shared/contract'
+import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type DiskSpace, type SiteEvent } from '../../shared/contract'
 import { assertTrustedSender, type SenderEventLike } from './sender'
 
 export interface IpcMainLike {
@@ -17,6 +17,8 @@ export interface BridgeDeps {
   getAppUpdate?(): AppUpdate
   /** The member asked to restart into the waiting update (ignored by the caller when none waits). */
   onRestartToUpdate?(): void
+  /** The free disk of the volume holding the app's data (cached, never rejects), or null. */
+  getDiskSpace?(): Promise<DiskSpace>
 }
 
 export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void {
@@ -52,5 +54,13 @@ export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void
       return
     }
     deps.onRestartToUpdate?.()
+  })
+  ipc.handle(CHANNELS.getDiskSpace, async (event) => {
+    assertTrustedSender(event, deps.origin)
+    try {
+      return (await deps.getDiskSpace?.()) ?? null
+    } catch {
+      return null
+    }
   })
 }

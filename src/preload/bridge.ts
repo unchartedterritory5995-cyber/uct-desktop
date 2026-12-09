@@ -1,4 +1,4 @@
-import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
+import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
 
 export interface IpcRendererLike {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>
@@ -19,6 +19,14 @@ function subscribe(ipc: IpcRendererLike, channel: string, cb: (...args: unknown[
 export function toAppUpdate(u: unknown): AppUpdate {
   const v = u && typeof u === 'object' ? (u as { version?: unknown }).version : undefined
   return typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) ? { version: v } : null
+}
+
+/** Only `{ free, total }` (two finite byte counts, free <= total) or null reaches the page. */
+export function toDiskSpacePage(d: unknown): DiskSpace {
+  if (!d || typeof d !== 'object') return null
+  const { free, total } = d as { free?: unknown; total?: unknown }
+  if (typeof free !== 'number' || typeof total !== 'number' || !Number.isFinite(free) || !Number.isFinite(total)) return null
+  return free >= 0 && total > 0 && free <= total ? { free, total } : null
 }
 
 /** The error page's own tiny bridge: just `retry`, and only on the app-shell origin. */
@@ -51,5 +59,6 @@ export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOri
     getAppUpdate: () => ipc.invoke(CHANNELS.getAppUpdate).then(toAppUpdate, () => null),
     onAppUpdate: (cb) => subscribe(ipc, CHANNELS.appUpdate, (u) => cb(toAppUpdate(u))),
     restartToUpdate: () => ipc.send(CHANNELS.restartToUpdate),
+    getDiskSpace: () => ipc.invoke(CHANNELS.getDiskSpace).then(toDiskSpacePage, () => null),
   }
 }
