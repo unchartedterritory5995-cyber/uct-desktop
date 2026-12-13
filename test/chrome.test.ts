@@ -18,11 +18,11 @@ import { colorrefToCss, captionColors } from '../src/main/windows/titlebar-color
 import type { Clock } from '../src/main/load-guard'
 
 describe('layoutRects', () => {
-  it('puts a 34 px bar (room for tabs) over the site, which fills the rest', () => {
-    expect(BAR_HEIGHT).toBe(34)
+  it('puts a 30 px bar (room for tabs) over the site, which fills the rest', () => {
+    expect(BAR_HEIGHT).toBe(30)
     expect(layoutRects({ width: 1500, height: 950 }, false)).toEqual({
-      bar: { x: 0, y: 0, width: 1500, height: 34 },
-      site: { x: 0, y: 34, width: 1500, height: 916 },
+      bar: { x: 0, y: 0, width: 1500, height: 30 },
+      site: { x: 0, y: 30, width: 1500, height: 920 },
     })
   })
   it('HTML full screen hides the bar: the site fills the window from y=0', () => {

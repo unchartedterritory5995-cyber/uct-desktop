@@ -10,19 +10,19 @@
      --fg: text. Gold marks only the active tab's icon. */
   :root { --bg: #0d0d10; --bar: #141417; --fg: #f2f0ea; --gold: #c9a55a; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bar); color: var(--fg); font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
-  header { position: relative; height: 34px; display: flex; align-items: stretch; box-sizing: border-box; -webkit-app-region: drag; }
+  header { position: relative; height: 30px; display: flex; align-items: stretch; box-sizing: border-box; -webkit-app-region: drag; }
   button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
   button:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
   .nav { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 6px; }
-  .nav button { width: 28px; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
+  .nav button { width: 26px; height: 24px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
 
   /* The tab strip leaves room for the native window buttons (138 px) and a strip of empty bar to drag by. */
   /* Each tab is as wide as its full name (up to 280 px); only when the bar runs out of room do they shrink. */
-  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 4px; min-width: 0; max-width: calc(100vw - 138px - 80px - 72px); }
-  .tab { position: relative; flex: 0 1 auto; width: max-content; min-width: 64px; max-width: 280px; height: 30px; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 7px 0 13px; border-radius: 8px 8px 0 0; font-size: 12.5px; cursor: default; outline: none; color: color-mix(in srgb, var(--fg) 58%, transparent); }
+  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 3px; min-width: 0; max-width: calc(100vw - 138px - 80px - 72px); }
+  .tab { position: relative; flex: 0 1 auto; width: max-content; min-width: 64px; max-width: 280px; height: 27px; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 7px 0 13px; border-radius: 7px 7px 0 0; font-size: 12px; cursor: default; outline: none; color: color-mix(in srgb, var(--fg) 58%, transparent); }
   .tab:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
   .tab.on { background: var(--bg); color: var(--fg); box-shadow: 1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent), -1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent); }
   .tab svg.ic { flex: 0 0 14px; }
@@ -33,7 +33,7 @@
   .tab .x:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
   .only .x { display: none; } /* the last tab cannot close */
 
-  #add { width: 26px; height: 24px; margin: 0 0 3px 4px; align-self: flex-end; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+  #add { width: 24px; height: 22px; margin: 0 0 3px 4px; align-self: flex-end; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }
   #add:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
   #add[hidden] { display: none; }
 </style>

@@ -5,8 +5,8 @@ import { isBarSender, type ShellSenderEvent } from '../app-shell'
 import type { Rect } from './display'
 import { MAX_TABS, TAB_ICONS, type BarTab } from './tabs'
 
-// 34 px with the tabs (owner 2026-12-13: "a little thinner" than the first 38): room for a tab's label and X.
-export const BAR_HEIGHT = 34
+// 30 px with the tabs (owner 2026-12-13: thinner twice, 38 then 34): still room for a tab's label and X.
+export const BAR_HEIGHT = 30
 export const WINDOW_TITLE = 'UCT Intelligence'
 const DEFAULT_BG = '#101012'
 const DEFAULT_FG = '#ffffff'
