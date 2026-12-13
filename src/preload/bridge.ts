@@ -29,16 +29,43 @@ export function toDiskSpacePage(d: unknown): DiskSpace {
   return free >= 0 && total > 0 && free <= total ? { free, total, at } : null
 }
 
-/** The error page's own tiny bridge: just `retry`, and only on the app-shell origin. */
-export function buildShellBridge(ipc: IpcRendererLike, locationOrigin: string): { retry(): void } | null {
+/** The shell pages' tiny bridge, only on the app-shell origin: the error page's `retry`, and the new-tab
+ * page's `openPage(key)` (a short key from the shell's own list; the main process maps it to a path and
+ * checks the sender is the new-tab page). Neither accepts a URL. */
+export function buildShellBridge(ipc: IpcRendererLike, locationOrigin: string): { retry(): void; openPage(key: string): void } | null {
   if (locationOrigin !== 'app-shell://shell') return null
-  return { retry: () => ipc.send(CHANNELS.retry) }
+  return {
+    retry: () => ipc.send(CHANNELS.retry),
+    openPage: (key) => {
+      if (typeof key === 'string' && /^[a-z]{1,20}$/.test(key)) ipc.send(CHANNELS.newTabOpen, key)
+    },
+  }
 }
 
-/** The title bar page's own bridge: just `back()`, no arguments, only on the app-shell origin. */
-export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): { back(): void } | null {
+export interface BarBridge {
+  back(): void
+  forward(): void
+  newTab(): void
+  selectTab(id: number): void
+  closeTab(id: number): void
+}
+
+const tabId = (id: unknown): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
+
+/** The title bar page's own bridge, only on the app-shell origin: navigation and tabs, by tab id only. */
+export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): BarBridge | null {
   if (locationOrigin !== 'app-shell://shell') return null
-  return { back: () => ipc.send(CHANNELS.barBack) }
+  return {
+    back: () => ipc.send(CHANNELS.barBack),
+    forward: () => ipc.send(CHANNELS.barForward),
+    newTab: () => ipc.send(CHANNELS.barNewTab),
+    selectTab: (id) => {
+      if (tabId(id)) ipc.send(CHANNELS.barSelectTab, id)
+    },
+    closeTab: (id) => {
+      if (tabId(id)) ipc.send(CHANNELS.barCloseTab, id)
+    },
+  }
 }
 
 /** Null unless the page is on the app origin: the preload exposes nothing anywhere else. */

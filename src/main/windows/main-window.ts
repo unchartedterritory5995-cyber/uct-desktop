@@ -1,13 +1,14 @@
-import { BrowserWindow, ipcMain, WebContentsView, type WebContents } from 'electron'
+import { BrowserWindow, dialog, ipcMain, WebContentsView, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { ORIGIN, PARTITION } from '../config'
-import { APP_SHELL_ORIGIN, isShellSender } from '../app-shell'
+import { APP_SHELL_ORIGIN, isNewTabSender, isShellSender } from '../app-shell'
 import { createLoadGuard, type LoadGuard } from '../load-guard'
 import type { Placement } from './placement'
 export { parseBounds } from './display'
-import { CHANNELS, type WindowState } from '../../shared/contract'
+import { CHANNELS, type DeskVisibility, type WindowState } from '../../shared/contract'
 import {
   BAR_HEIGHT,
+  barColor,
   barScript,
   barState,
   createFullScreenController,
@@ -15,11 +16,13 @@ import {
   forceTitle,
   layoutRects,
   makeBackHandler,
+  makeBarHandler,
   WINDOW_TITLE,
 } from './chrome'
 import { colorrefToCss } from './titlebar-color'
 import { currentCaptionColors, onThemeChange } from './titlebar'
 import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
+import { createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
 
@@ -31,16 +34,36 @@ function windowState(win: BrowserWindow): WindowState {
   return 'normal'
 }
 
+/** What the rest of the app may do with one tab's contents (index.ts: logs, recovery, the quit prompt). */
+export interface TabHandle {
+  site: WebContents
+  showError(kind: ErrorKind): Promise<void>
+}
+
 export interface MainWindow {
   win: BrowserWindow
-  /** The website's contents (a child view). Everything that used to hang off the window hangs off this. */
-  site: WebContents
-  /** The window's own contents: the 32 px title bar page. */
+  /** The ACTIVE tab's website contents (a child view). It changes when the member switches tabs. */
+  readonly site: WebContents
+  /** Every tab's website contents that exists now (tabs restored but never opened have none yet). */
+  sites(): WebContents[]
+  /** True for any tab's website contents: permissions and the bridge treat every tab as the main window. */
+  isTab(contents: { id: number }): boolean
+  /** True for a tab's contents that is not on screen: it hears desk visibility 'hidden' and goes idle. */
+  isBackground(contents: { id: number }): boolean
+  /** True while `contents` is being closed by its tab's X (not by a quit): its own Leave/Stay question applies. */
+  isClosingTab(contents: { id: number }): boolean
+  /** Called now for every existing tab, and later for each new one, before its first load. */
+  onTab(cb: (tab: TabHandle) => void): void
+  /** The window's own contents: the title bar page. */
   bar: WebContents
-  guard: LoadGuard
-  /** Close the site first so its beforeunload and pagehide run, then the window. */
+  /** The active tab's load guard. */
+  readonly guard: LoadGuard
+  /** Close every tab first so their beforeunload and pagehide run, then the window. */
   closer: ReturnType<typeof createSiteCloser>
+  /** The error page in the active tab. */
   showError(kind: ErrorKind): Promise<void>
+  /** Reset app data: every tab but the active one closes. */
+  closeOtherTabs(): void
 }
 
 export interface MainWindowOptions {
@@ -54,20 +77,39 @@ export interface MainWindowOptions {
   /** Exact bounds for this launch (proofs only), ahead of the saved placement. */
   bounds?: { x: number; y: number; width: number; height: number }
   /** Launch timing (launch-timing.ts): called at each phase, from listeners attached before anything can
-   * fire (the window shows and the first load starts inside this function). */
+   * fire (the window shows and the first load starts inside this function). Only the first tab reports. */
   onPhase?: (phase: 'window' | 'shown' | 'loading' | 'domReady' | 'loaded') => void
-  /** The page this launch opens (last-page.ts); "/" when absent. */
+  /** The page this launch opens (last-page.ts); "/" when absent. Used when no tabs were remembered. */
   startPath?: string
+  /** The tabs remembered from last time (tabs.ts). Only the active one loads at launch; the others load
+   * when first opened, so a launch with six remembered tabs costs no more than one. */
+  restoreTabs?: SavedTabs | null
+  /** Writes the tabs to remember (called after every change; the caller writes the file). */
+  saveTabs?: (tabs: SavedTabs) => void
+  /** The whole desk's visibility now (desk-visibility.ts), sent to the tab that comes on screen. */
+  deskState?: () => DeskVisibility | null | undefined
 }
-
 
 /** The main window's name in its placement store. */
 export const MAIN_WINDOW_NAME = 'main'
 export const DEFAULT_SIZE = { width: 1500, height: 950 }
 
+interface Tab {
+  id: number
+  /** The path to load when this tab is first opened (a remembered tab), or null for the new-tab page. */
+  path: string | null
+  view?: WebContentsView
+  site?: WebContents
+  guard?: LoadGuard
+  dispose?: () => void
+}
+
+const clock = { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) }
+
 export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const stayHidden = options.stayHidden ?? (() => false)
   const start = currentCaptionColors()
+  const startBar = barColor(colorrefToCss(start.caption), colorrefToCss(start.text))
   // Last launch's bounds, carried onto the right monitor (or the nearest one if it is gone).
   const saved = options.bounds ?? options.placement?.openOptions(MAIN_WINDOW_NAME, '')
   const win = new BrowserWindow({
@@ -78,7 +120,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     backgroundColor: '#0a0a0c',
     title: WINDOW_TITLE,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { height: BAR_HEIGHT, color: colorrefToCss(start.caption), symbolColor: colorrefToCss(start.text) },
+    titleBarOverlay: { height: BAR_HEIGHT, color: startBar, symbolColor: colorrefToCss(start.text) },
     // The window's own contents are only the title bar page: no website, no bridge.
     webPreferences: {
       partition: PARTITION,
@@ -93,28 +135,16 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const phase = options.onPhase ?? (() => undefined)
   win.once('show', () => phase('shown'))
 
-  // The site: same security posture and bridge preload the main window always had.
-  const view = new WebContentsView({
-    webPreferences: {
-      partition: PARTITION,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      backgroundThrottling: false,
-      preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: [`--uct-origin=${ORIGIN}`],
-    },
-  })
-  view.setBackgroundColor('#0a0a0c')
-  win.contentView.addChildView(view)
-  const site = view.webContents
-  phase('window')
-  const onOrigin = (): boolean => !site.isDestroyed() && site.getURL().startsWith(ORIGIN)
-  site.on('did-start-navigation', (d) => { if (d.isMainFrame && d.url.startsWith(ORIGIN)) phase('loading') })
-  site.on('dom-ready', () => { if (onOrigin()) phase('domReady') })
-  site.on('did-finish-load', () => { if (onOrigin()) phase('loaded') })
+  // ---- the tabs ----
+  const restore = options.restoreTabs && options.restoreTabs.paths.length ? options.restoreTabs : null
+  const model = createTabModel(restore ? restore.paths.length : 1, restore ? restore.active : 0)
+  const tabs = new Map<number, Tab>()
+  model.ids().forEach((id, i) => tabs.set(id, { id, path: restore ? restore.paths[i] : (options.startPath ?? '/') }))
+  const tabListeners: ((tab: TabHandle) => void)[] = []
+  const closingTabs = new Set<number>() // contents ids being closed by their tab's X
+  let firstTab = true
+  let quitting = false // the window is closing: tab views going away are not tabs being closed
 
-  // ---- layout ----
   const fullScreen = createFullScreenController({
     isWindowFullScreen: () => win.isFullScreen(),
     setWindowFullScreen: (flag) => win.setFullScreen(flag),
@@ -123,51 +153,358 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   function relayout(): void {
     if (win.isDestroyed()) return
     const [width, height] = win.getContentSize()
-    view.setBounds(layoutRects({ width, height }, fullScreen.isHtml()).site)
+    const rect = layoutRects({ width, height }, fullScreen.isHtml()).site
+    for (const t of tabs.values()) t.view?.setBounds(rect)
   }
-  relayout()
   for (const e of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const) {
     win.on(e as 'resize', relayout)
   }
-  site.on('enter-html-full-screen', () => fullScreen.enter())
-  site.on('leave-html-full-screen', () => fullScreen.leave())
+
+  const activeTab = (): Tab => tabs.get(model.active())!
+
+  /** The error page in one tab. */
+  const showErrorIn = (t: Tab, kind: ErrorKind): Promise<void> => {
+    if (win.isDestroyed() || !t.site || t.site.isDestroyed()) return Promise.resolve()
+    // Show the window first: an offline start must not be an invisible process holding the lock.
+    // In the tray, the error page waits behind the hidden window instead (a login start before the
+    // network is up must not pop a window); the tray icon still offers Open.
+    if (!win.isVisible() && !stayHidden()) win.show()
+    return t.site.loadURL(`${APP_SHELL_ORIGIN}/error.html?k=${kind}`).catch(() => undefined)
+  }
+
+  /** The load guard for a tab, started on `path`: retries, the error page, and Cloudflare challenges. */
+  const startSite = (t: Tab, path: string): void => {
+    const site = t.site!
+    t.guard?.dispose()
+    const guard = createLoadGuard({
+      appOrigin: ORIGIN,
+      startPath: path,
+      clock,
+      load: (url) => {
+        if (!site.isDestroyed()) void site.loadURL(url).catch(() => undefined)
+      },
+      showError: (kind) => void showErrorIn(t, kind),
+      showApp: () => undefined, // the next successful navigation has already replaced the error page
+    })
+    t.guard = guard
+    guard.start()
+  }
+
+  // Cloudflare marks an interactive challenge with `cf-mitigated: challenge`; remember it per URL.
+  const challenges = new Map<string, string>()
+
+  /** Creates the view for a tab: the same security posture and bridge preload the main window always had. */
+  function realize(t: Tab): void {
+    if (t.view) return
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: PARTITION,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        preload: join(__dirname, '../preload/index.js'),
+        additionalArguments: [`--uct-origin=${ORIGIN}`],
+      },
+    })
+    view.setBackgroundColor('#0a0a0c')
+    // Not attached yet: show() attaches only the active tab. A detached view is hidden to its page
+    // (document.visibilityState), so the website's own idle rules quiet a background tab.
+    const site = view.webContents
+    t.view = view
+    t.site = site
+    const [width, height] = win.getContentSize()
+    view.setBounds(layoutRects({ width, height }, fullScreen.isHtml()).site)
+
+    if (firstTab) {
+      firstTab = false
+      phase('window')
+      const onOrigin = (): boolean => !site.isDestroyed() && site.getURL().startsWith(ORIGIN)
+      site.on('did-start-navigation', (d) => {
+        if (d.isMainFrame && d.url.startsWith(ORIGIN)) phase('loading')
+      })
+      site.on('dom-ready', () => {
+        if (onOrigin()) phase('domReady')
+      })
+      site.on('did-finish-load', () => {
+        if (onOrigin()) phase('loaded')
+      })
+    }
+    // Main-frame loads reach this tab's CURRENT guard (a new-tab page has none until a page is picked).
+    wireLoadEvents(
+      site,
+      {
+        onFailLoad: (url: string, code: number) => t.guard?.onFailLoad(url, code),
+        onNavigated: (...a: Parameters<LoadGuard['onNavigated']>) => t.guard?.onNavigated(...a),
+      } as LoadGuard,
+      (url) => challenges.get(url),
+    )
+    site.on('enter-html-full-screen', () => fullScreen.enter())
+    site.on('leave-html-full-screen', () => fullScreen.leave())
+    for (const ev of ['did-navigate', 'did-navigate-in-page', 'did-finish-load', 'page-title-updated'] as const) {
+      site.on(ev as 'did-navigate', () => {
+        pushBar()
+        remember()
+      })
+    }
+    site.on('did-finish-load', sendState) // a start in the tray never fires 'hide'
+    site.on('did-finish-load', () => {
+      if (t.id === model.active() && !site.isDestroyed()) site.focus()
+    })
+    site.on('before-input-event', (event, input) => {
+      if (onShortcut(input)) event.preventDefault()
+    })
+    // A crashed or closed tab view must never linger in the list.
+    site.once('destroyed', () => {
+      closingTabs.delete(site.id)
+      if (quitting) {
+        if ([...tabs.values()].every((x) => !x.site || x.site.isDestroyed())) closer.onSiteDestroyed()
+        return
+      }
+      if (tabs.get(t.id) === t) dropTab(t.id)
+    })
+    for (const l of tabListeners) l({ site, showError: (k) => showErrorIn(t, k) })
+    if (t.path == null) void site.loadURL(`${APP_SHELL_ORIGIN}/newtab.html`).catch(() => undefined)
+    else startSite(t, t.path)
+  }
+
+  /** Puts the active tab on screen; the others are hidden and throttled (the site goes quiet in them). */
+  function show(): void {
+    const t = activeTab()
+    realize(t)
+    // A background tab is told the desk is hidden: the website's idle mode (quotes, polling) pauses in it,
+    // and it catches up the moment it comes back on screen.
+    const desk = options.deskState?.()
+    for (const x of tabs.values()) {
+      if (!x.view || !x.site || x.site.isDestroyed()) continue
+      const on = x === t
+      x.site.setBackgroundThrottling(!on)
+      if (!on && win.contentView.children.includes(x.view)) win.contentView.removeChildView(x.view)
+      if (!on) x.site.send(CHANNELS.deskVisibility, 'hidden')
+      else if (desk) x.site.send(CHANNELS.deskVisibility, desk)
+    }
+    if (t.view && !win.contentView.children.includes(t.view)) win.contentView.addChildView(t.view)
+    if (t.site && !t.site.isDestroyed() && win.isFocused()) t.site.focus()
+    pushBar()
+    remember()
+    sendState()
+  }
+
+  function newTab(): void {
+    const id = model.add()
+    if (id == null) return
+    tabs.set(id, { id, path: null })
+    show()
+  }
+
+  /** Removes a tab whose contents are gone (closed by its X, or destroyed). */
+  function dropTab(id: number): void {
+    const t = tabs.get(id)
+    if (!t) return
+    if (!model.close(id)) {
+      // It was the last tab (its renderer died and took the view): start a fresh one in its place.
+      tabs.delete(id)
+      const fresh = model.add()
+      if (fresh == null) return
+      model.close(id)
+      tabs.set(fresh, { id: fresh, path: options.startPath ?? '/' })
+    } else {
+      tabs.delete(id)
+    }
+    t.guard?.dispose()
+    if (t.view && !win.isDestroyed() && win.contentView.children.includes(t.view)) win.contentView.removeChildView(t.view)
+    show()
+  }
+
+  /** The tab's X: the page may ask (unsaved text); Leave closes it, Stay keeps it. */
+  function closeTab(id: number): void {
+    if (model.count() <= 1) return
+    const t = tabs.get(id)
+    if (!t) return
+    if (!t.site || t.site.isDestroyed()) return dropTab(id)
+    closingTabs.add(t.site.id)
+    t.site.close({ waitForBeforeUnload: true })
+  }
+
+  const select = (id: number): void => {
+    if (model.select(id)) show()
+  }
+
+  // ---- keyboard: the usual tab keys, from whichever tab has focus ----
+  function onShortcut(input: Electron.Input): boolean {
+    if (input.type !== 'keyDown') return false
+    const ctrl = input.control && !input.meta
+    const key = input.key
+    if (ctrl && !input.alt && !input.shift && (key === 't' || key === 'T')) return newTab(), true
+    if (ctrl && !input.alt && !input.shift && (key === 'w' || key === 'W' || key === 'F4')) return closeTab(model.active()), true
+    if (ctrl && !input.alt && key === 'Tab') return model.cycle(input.shift ? -1 : 1), show(), true
+    if (ctrl && !input.alt && !input.shift && key === 'PageDown') return model.cycle(1), show(), true
+    if (ctrl && !input.alt && !input.shift && key === 'PageUp') return model.cycle(-1), show(), true
+    if (ctrl && !input.alt && !input.shift && /^[1-9]$/.test(key)) {
+      if (model.selectIndex(Number(key)) != null) show()
+      return true
+    }
+    if (input.alt && !input.control && !input.shift && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      const h = activeTab().site?.navigationHistory
+      if (h && key === 'ArrowLeft' && h.canGoBack()) h.goBack()
+      if (h && key === 'ArrowRight' && h.canGoForward()) h.goForward()
+      return true
+    }
+    return false
+  }
+  bar.on('before-input-event', (event, input) => {
+    if (onShortcut(input)) event.preventDefault()
+  })
 
   // ---- title bar page ----
   void bar.loadURL(`${APP_SHELL_ORIGIN}/bar.html`).catch(() => undefined)
-  const pushBar = (): void => {
-    if (bar.isDestroyed() || site.isDestroyed() || bar.isLoading()) return
+  function pushBar(): void {
+    if (bar.isDestroyed() || bar.isLoading()) return
     const colors = currentCaptionColors()
+    const site = activeTab().site
+    const live = site && !site.isDestroyed() ? site : undefined
     const state = barState({
-      canGoBack: site.navigationHistory.canGoBack(),
+      canGoBack: live?.navigationHistory.canGoBack() ?? false,
+      canGoForward: live?.navigationHistory.canGoForward() ?? false,
       bg: colorrefToCss(colors.caption),
       fg: colorrefToCss(colors.text),
+      canAdd: model.canAdd(),
+      tabs: model.ids().map((id) => {
+        const t = tabs.get(id)!
+        const s = t.site && !t.site.isDestroyed() ? t.site : undefined
+        const url = s ? s.getURL() : t.path != null ? ORIGIN + t.path : ''
+        const isNew = s ? url.startsWith(`${APP_SHELL_ORIGIN}/newtab.html`) : t.path == null
+        return {
+          id,
+          label: isNew ? 'New tab' : tabLabel(s ? s.getTitle() : '', url, ORIGIN),
+          icon: isNew ? 'new' : iconFor(url, ORIGIN),
+          active: id === model.active(),
+        }
+      }),
     })
     void bar.executeJavaScript(barScript(state)).catch(() => undefined)
   }
   bar.on('did-finish-load', pushBar)
   bar.on('page-title-updated', (event) => forceTitle(event, win))
-  site.on('did-navigate', pushBar)
-  site.on('did-navigate-in-page', pushBar)
-  site.on('did-finish-load', pushBar)
   const offTheme = onThemeChange((colors) => {
     if (!win.isDestroyed()) {
-      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: colorrefToCss(colors.caption), symbolColor: colorrefToCss(colors.text) })
+      const bg = colorrefToCss(colors.caption)
+      const fg = colorrefToCss(colors.text)
+      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: barColor(bg, fg), symbolColor: fg })
     }
     pushBar()
   })
-  const onBack = makeBackHandler({
-    barId: () => bar.id,
-    canGoBack: () => site.navigationHistory.canGoBack(),
-    goBack: () => site.navigationHistory.goBack(),
-  })
-  ipcMain.on(CHANNELS.barBack, onBack)
 
-  // ---- focus: typing goes to the site ----
-  const focusSite = (): void => {
-    if (!site.isDestroyed()) site.focus()
+  /** What to remember for next launch: each opened tab's current page, an unopened one's saved path. */
+  function remember(): void {
+    if (!options.saveTabs || quitting) return
+    const urls = model.ids().map((id) => {
+      const t = tabs.get(id)!
+      if (t.site && !t.site.isDestroyed()) return t.site.getURL()
+      return t.path != null ? ORIGIN + t.path : ''
+    })
+    options.saveTabs(savedTabs(urls, model.ids().indexOf(model.active()), ORIGIN))
   }
-  site.on('did-finish-load', focusSite)
+
+  // ---- bar actions: only from bar.html's own top frame ----
+  const barId = (): number => bar.id
+  const onBack = makeBackHandler({
+    barId,
+    canGoBack: () => activeTab().site?.navigationHistory.canGoBack() ?? false,
+    goBack: () => activeTab().site?.navigationHistory.goBack(),
+  })
+  const onForward = makeBarHandler(barId, () => {
+    const h = activeTab().site?.navigationHistory
+    if (h?.canGoForward()) h.goForward()
+  })
+  const onNewTab = makeBarHandler(barId, () => newTab())
+  const onSelect = makeBarHandler(barId, (id) => select(id!), true)
+  const onClose = makeBarHandler(barId, (id) => closeTab(id!), true)
+  ipcMain.on(CHANNELS.barBack, onBack)
+  ipcMain.on(CHANNELS.barForward, onForward)
+  ipcMain.on(CHANNELS.barNewTab, onNewTab)
+  ipcMain.on(CHANNELS.barSelectTab, onSelect)
+  ipcMain.on(CHANNELS.barCloseTab, onClose)
+
+  // The new-tab page picks a page by key; only from newtab.html's top frame, inside one of our tabs.
+  const onNewTabOpen = (event: Electron.IpcMainEvent, key: unknown): void => {
+    if (!isNewTabSender(event)) return
+    const t = [...tabs.values()].find((x) => x.site === event.sender)
+    const page = NEW_TAB_PAGES.find((p) => p.key === key)
+    if (!t || !page || !t.site || t.site.isDestroyed()) return
+    t.path = page.path
+    startSite(t, page.path)
+  }
+  ipcMain.on(CHANNELS.newTabOpen, onNewTabOpen)
+
+  // `retry` is callable only from an error page shown in one of the tab views, through its own sender check.
+  const onRetry = (event: Electron.IpcMainEvent): void => {
+    const t = [...tabs.values()].find((x) => x.site === event.sender)
+    if (t?.guard) makeRetryHandler(t.site, t.guard, isShellSender)(event)
+  }
+  ipcMain.on(CHANNELS.retry, onRetry)
+
+  // ---- a tab's X while its page asks to stay (unsaved text) ----
+  // Registered here, ahead of index.ts's quit listener: a tab closed by its X is never a quit.
+  const askLeave = (site: WebContents, event: Electron.Event): void => {
+    if (!closingTabs.has(site.id)) return
+    const leave =
+      dialog.showMessageBoxSync(win, {
+        type: 'question',
+        message: 'This tab has unsaved text. Close it anyway?',
+        buttons: ['Close tab', 'Keep it'],
+        defaultId: 1,
+        cancelId: 1,
+      }) === 0
+    if (leave) event.preventDefault() // preventDefault lets the unload go ahead
+    else closingTabs.delete(site.id)
+  }
+  tabListeners.push(({ site }) => site.on('will-prevent-unload', (e) => askLeave(site, e)))
+
+  const sendState = (): void => {
+    if (win.isDestroyed()) return
+    const state = windowState(win)
+    for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.send(CHANNELS.windowState, state)
+  }
+  for (const e of ['maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen', 'hide', 'show'] as const) {
+    win.on(e as 'maximize', sendState)
+  }
+
+  // ---- focus: typing goes to the active tab ----
+  const focusSite = (): void => {
+    const s = activeTab().site
+    if (s && !s.isDestroyed()) s.focus()
+  }
   win.on('focus', focusSite)
+
+  // The session-wide header hook, once: challenge headers for any tab's main frame.
+  const session = bar.session
+  session.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType === 'mainFrame' && [...tabs.values()].some((t) => t.site && details.webContentsId === t.site.id)) {
+      const v = headerValue(details.responseHeaders, 'cf-mitigated')
+      if (v) challenges.set(details.url, v)
+      else challenges.delete(details.url)
+    }
+    callback({})
+  })
+
+  // ---- closing: tab views are not unloaded by closing the window, so do it explicitly ----
+  const closer = createSiteCloser({
+    clock,
+    closeSite: (waitForBeforeUnload) => {
+      quitting = true
+      const live = [...tabs.values()].filter((t) => t.site && !t.site.isDestroyed())
+      if (!live.length) return closer.onSiteDestroyed()
+      for (const t of live) t.site!.close({ waitForBeforeUnload })
+    },
+    closeWindow: () => {
+      if (!win.isDestroyed()) win.close()
+    },
+  })
+
+  // The active tab first, so the window has its page as soon as it shows.
+  show()
+
   // Show at once (speed plan 4.4): the window paints its own dark background, so there is no white
   // flash, and the member sees the app the moment it starts instead of after the title bar page loads.
   // Placement first: a window that was maximized comes back maximized (maximize() also shows it).
@@ -190,68 +527,52 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     focusSite()
   }
 
-  // ---- error page, load guard (all on the SITE contents) ----
-  const showError = (kind: ErrorKind): Promise<void> => {
-    if (win.isDestroyed() || site.isDestroyed()) return Promise.resolve()
-    // Show the window first: an offline start must not be an invisible process holding the lock.
-    // In the tray, the error page waits behind the hidden window instead (a login start before the
-    // network is up must not pop a window); the tray icon still offers Open.
-    if (!win.isVisible() && !stayHidden()) win.show()
-    return site.loadURL(`${APP_SHELL_ORIGIN}/error.html?k=${kind}`).catch(() => undefined)
-  }
-  const guard = createLoadGuard({
-    appOrigin: ORIGIN,
-    startPath: options.startPath,
-    clock: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) },
-    load: (url) => {
-      if (!site.isDestroyed()) void site.loadURL(url).catch(() => undefined)
-    },
-    showError: (kind) => void showError(kind),
-    showApp: () => undefined, // the next successful navigation has already replaced the error page
-  })
-  // Cloudflare marks an interactive challenge with `cf-mitigated: challenge`; remember it per URL.
-  const challenges = new Map<string, string>()
-  site.session.webRequest.onHeadersReceived((details, callback) => {
-    if (details.resourceType === 'mainFrame' && details.webContentsId === site.id) {
-      const v = headerValue(details.responseHeaders, 'cf-mitigated')
-      if (v) challenges.set(details.url, v)
-      else challenges.delete(details.url)
-    }
-    callback({})
-  })
-  wireLoadEvents(site, guard, (url) => challenges.get(url))
-  // `retry` is callable only from the error page shown in the site view, through its own sender check.
-  const onRetry = makeRetryHandler(site, guard, isShellSender)
-  ipcMain.on(CHANNELS.retry, onRetry)
-
-  const sendState = (): void => {
-    if (!win.isDestroyed() && !site.isDestroyed()) site.send(CHANNELS.windowState, windowState(win))
-  }
-  for (const e of ['maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen', 'hide', 'show'] as const) {
-    win.on(e as 'maximize', sendState)
-  }
-  // A start in the tray never fires 'hide': tell each freshly loaded page the state it is in.
-  site.on('did-finish-load', sendState)
-
-  // ---- closing: the site view is not unloaded by closing the window, so do it explicitly ----
-  const closer = createSiteCloser({
-    clock: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) },
-    closeSite: (waitForBeforeUnload) => {
-      if (!site.isDestroyed()) site.close({ waitForBeforeUnload })
-    },
-    closeWindow: () => {
-      if (!win.isDestroyed()) win.close()
-    },
-  })
-  site.once('destroyed', () => closer.onSiteDestroyed())
   win.on('closed', () => {
-    guard.dispose()
+    quitting = true
+    for (const t of tabs.values()) t.guard?.dispose()
     offTheme()
     ipcMain.removeListener(CHANNELS.retry, onRetry)
     ipcMain.removeListener(CHANNELS.barBack, onBack)
-    if (!site.isDestroyed()) site.close() // never leak the view past its window
+    ipcMain.removeListener(CHANNELS.barForward, onForward)
+    ipcMain.removeListener(CHANNELS.barNewTab, onNewTab)
+    ipcMain.removeListener(CHANNELS.barSelectTab, onSelect)
+    ipcMain.removeListener(CHANNELS.barCloseTab, onClose)
+    ipcMain.removeListener(CHANNELS.newTabOpen, onNewTabOpen)
+    for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.close() // never leak a view past its window
   })
 
-  guard.start()
-  return { win, site, bar, guard, closer, showError }
+  return {
+    win,
+    get site() {
+      return activeTab().site!
+    },
+    sites: () => [...tabs.values()].flatMap((t) => (t.site && !t.site.isDestroyed() ? [t.site] : [])),
+    isTab: (c) => [...tabs.values()].some((t) => t.site?.id === c.id),
+    isClosingTab: (c) => closingTabs.has(c.id),
+    isBackground: (c) => [...tabs.values()].some((t) => t.site?.id === c.id && t.id !== model.active()),
+    onTab(cb) {
+      tabListeners.push(cb)
+      for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) cb({ site: t.site, showError: (k) => showErrorIn(t, k) })
+    },
+    bar,
+    get guard() {
+      const t = activeTab()
+      if (!t.guard && t.site) startSite(t, t.path ?? options.startPath ?? '/')
+      return t.guard!
+    },
+    closer,
+    showError: (kind) => showErrorIn(activeTab(), kind),
+    closeOtherTabs() {
+      for (const id of model.ids()) {
+        if (id === model.active()) continue
+        const t = tabs.get(id)!
+        model.close(id)
+        tabs.delete(id)
+        t.guard?.dispose()
+        if (t.view && !win.isDestroyed()) win.contentView.removeChildView(t.view)
+        if (t.site && !t.site.isDestroyed()) t.site.close()
+      }
+      show()
+    },
+  }
 }
