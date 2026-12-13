@@ -83,6 +83,10 @@ window.__uctBar = (state) => {
   root.setProperty('--bg', String(state.bg))
   root.setProperty('--bar', String(state.bar))
   root.setProperty('--fg', String(state.fg))
+  if (state.rail) root.setProperty('--rail', String(state.rail))
+  else root.removeProperty('--rail')
+  if (state.line) root.setProperty('--line', String(state.line))
+  else root.removeProperty('--line')
   back.disabled = state.canGoBack !== true
   forward.disabled = state.canGoForward !== true
   const tabs = Array.isArray(state.tabs) ? state.tabs : []

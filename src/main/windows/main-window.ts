@@ -104,14 +104,35 @@ interface Tab {
   dispose?: () => void
 }
 
-// The color at the top edge of the page, under the tabs: the first painted background from the element there up.
+// Read from the page, as plain rgb() strings the app validates: the color at the top edge under the tabs (the
+// active tab wears it), the side rail's color at its top, and the rail's right edge line laid over that color
+// (the bar draws both over the back/forward corner, so the rail runs to the top of the window).
 const READ_TOP = `(() => {
-  let el = document.elementFromPoint(Math.min(240, innerWidth - 1), 1)
-  for (; el; el = el.parentElement) {
-    const c = getComputedStyle(el).backgroundColor
-    if (c && c !== 'transparent' && !/^rgba\\(.*,\\s*0\\)$/.test(c)) return c
+  const paint = (el) => {
+    for (; el; el = el.parentElement) {
+      const c = getComputedStyle(el).backgroundColor
+      if (c && c !== 'transparent' && !/^rgba\\(.*,\\s*0\\)$/.test(c)) return c
+    }
+    return document.body ? getComputedStyle(document.body).backgroundColor : ''
   }
-  return document.body ? getComputedStyle(document.body).backgroundColor : ''
+  const nums = (c) => (String(c).match(/[\\d.]+/g) || []).map(Number)
+  const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), 1))
+  let rail = null, line = null
+  for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
+    const r = el.getBoundingClientRect()
+    if (r.left > 1 || r.right > 90) break
+    if (Math.abs(r.right - 60) <= 2) {
+      rail = paint(el)
+      const cs = getComputedStyle(el)
+      if (parseFloat(cs.borderRightWidth) > 0) {
+        const [lr, lg, lb, la = 1] = nums(cs.borderRightColor), [br, bg, bb] = nums(rail)
+        const mix = (f, b) => Math.round(f * la + b * (1 - la))
+        if (lr != null && br != null) line = 'rgb(' + mix(lr, br) + ', ' + mix(lg, bg) + ', ' + mix(lb, bb) + ')'
+      }
+      break
+    }
+  }
+  return JSON.stringify({ top, rail, line })
 })()`
 const TOP_POLL_MS = 1500
 
@@ -377,14 +398,26 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
 
   // ---- the active tab's top color: the tab and the page under it are one surface ----
   let tabBg: string | null = null
+  let railBg: string | null = null
+  let railLine: string | null = null
+  const asHex = (value: unknown): string | null => {
+    const rgb = parseCssColor(value)
+    return rgb ? `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}` : null
+  }
   async function readTop(): Promise<void> {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
-    const rgb = parseCssColor(value)
-    const hex = rgb ? `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}` : null
-    if (hex === tabBg) return
-    tabBg = hex
+    let read: { top?: unknown; rail?: unknown; line?: unknown } = {}
+    try {
+      const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
+      if (parsed && typeof parsed === 'object') read = parsed as typeof read
+    } catch {
+      /* nothing usable: the defaults */
+    }
+    const next = [asHex(read.top), asHex(read.rail), asHex(read.line)] as const
+    if (next[0] === tabBg && next[1] === railBg && next[2] === railLine) return
+    ;[tabBg, railBg, railLine] = next
     pushBar()
   }
   const topTimer = setInterval(() => void readTop(), TOP_POLL_MS)
@@ -403,6 +436,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       fg: colorrefToCss(colors.text),
       canAdd: model.canAdd(),
       tabBg,
+      railBg,
+      railLine,
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined

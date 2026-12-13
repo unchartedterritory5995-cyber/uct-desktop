@@ -15,7 +15,8 @@
   button:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
   /* Exactly as wide as the site's side rail (60 px, NavBar.module.css), so the first tab starts on the rail's edge. */
-  .nav { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; }
+  /* The site's rail runs up to the top of the window: this corner wears the rail's color and its edge line. */
+  .nav { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset -1px 0 0 var(--line, transparent); }
   .nav button { width: 26px; height: 24px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }

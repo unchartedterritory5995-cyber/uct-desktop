@@ -40,7 +40,7 @@ describe('layoutRects', () => {
 describe('bar state', () => {
   it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'tabs'])
+    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
     expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
@@ -49,6 +49,12 @@ describe('bar state', () => {
     expect(s.bg).toBe('#101012')
     expect(s.fg).toBe('#ffffff')
     expect(s.bar).toMatch(/^#[0-9a-f]{6}$/)
+  })
+  it('the rail color and line reach the bar only as plain hex, else null', () => {
+    const s = barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', railBg: '#0c0c0f', railLine: '#202024' })
+    expect([s.rail, s.line]).toEqual(['#0c0c0f', '#202024'])
+    const bad = barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', railBg: 'url(x)', railLine: '1px solid red' })
+    expect([bad.rail, bad.line]).toEqual([null, null])
   })
   it('the active tab wears the color read from the top of its page, only as a plain hex', () => {
     expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: '#16161a' }).bg).toBe('#16161a')
@@ -90,7 +96,7 @@ describe('bar state', () => {
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
     const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
     expect(script).toBe(
-      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
     )
   })
 })

@@ -36,6 +36,9 @@ export interface BarState {
   /** The bar itself: the site's background a step toward the text color. The native buttons wear it too. */
   bar: string
   fg: string
+  /** The site's side rail and its edge line, drawn over the back/forward corner; null: the bar's own color, no line. */
+  rail: string | null
+  line: string | null
   tabs: BarTab[]
   canAdd: boolean
 }
@@ -67,7 +70,7 @@ function barTab(t: unknown): BarTab | null {
 }
 
 /** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
-export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null }): BarState {
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null }): BarState {
   const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
   return {
     canGoBack: input.canGoBack === true,
@@ -76,6 +79,8 @@ export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg
     bg: typeof input.tabBg === 'string' && HEX.test(input.tabBg) ? input.tabBg : HEX.test(input.bg) ? input.bg : DEFAULT_BG,
     bar: barColor(input.bg, input.fg),
     fg: HEX.test(input.fg) ? input.fg : DEFAULT_FG,
+    rail: typeof input.railBg === 'string' && HEX.test(input.railBg) ? input.railBg : null,
+    line: typeof input.railLine === 'string' && HEX.test(input.railLine) ? input.railLine : null,
     tabs,
     canAdd: input.canAdd === true && tabs.length < MAX_TABS,
   }
