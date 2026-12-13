@@ -418,7 +418,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     })
     void bar.executeJavaScript(barScript(state)).catch(() => undefined)
   }
+  // 'did-finish-load' can still report isLoading(), which pushBar skips: push again once loading has stopped,
+  // or a reloaded bar page stays empty until some later change.
   bar.on('did-finish-load', pushBar)
+  bar.on('did-stop-loading', pushBar)
   bar.on('page-title-updated', (event) => forceTitle(event, win))
   const offTheme = onThemeChange((colors) => {
     if (!win.isDestroyed()) {

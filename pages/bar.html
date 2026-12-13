@@ -14,14 +14,15 @@
   button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
   button:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
-  .nav { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 6px; }
+  /* Exactly as wide as the site's side rail (60 px, NavBar.module.css), so the first tab starts on the rail's edge. */
+  .nav { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; }
   .nav button { width: 26px; height: 24px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
 
   /* The tab strip leaves room for the native window buttons (138 px) and a strip of empty bar to drag by. */
   /* Each tab is as wide as its full name (up to 280 px); only when the bar runs out of room do they shrink. */
-  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 3px; min-width: 0; max-width: calc(100vw - 138px - 80px - 72px); }
+  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 3px; min-width: 0; max-width: calc(100vw - 138px - 60px - 72px); }
   .tab { position: relative; flex: 0 1 auto; width: max-content; min-width: 64px; max-width: 280px; height: 27px; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 7px 0 13px; border-radius: 7px 7px 0 0; font-size: 12px; cursor: default; outline: none; color: color-mix(in srgb, var(--fg) 58%, transparent); }
   .tab:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
   .tab.on { background: var(--bg); color: var(--fg); box-shadow: 1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent), -1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent); }
