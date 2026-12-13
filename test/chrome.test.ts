@@ -18,11 +18,11 @@ import { colorrefToCss, captionColors } from '../src/main/windows/titlebar-color
 import type { Clock } from '../src/main/load-guard'
 
 describe('layoutRects', () => {
-  it('puts a 38 px bar (room for tabs) over the site, which fills the rest', () => {
-    expect(BAR_HEIGHT).toBe(38)
+  it('puts a 34 px bar (room for tabs) over the site, which fills the rest', () => {
+    expect(BAR_HEIGHT).toBe(34)
     expect(layoutRects({ width: 1500, height: 950 }, false)).toEqual({
-      bar: { x: 0, y: 0, width: 1500, height: 38 },
-      site: { x: 0, y: 38, width: 1500, height: 912 },
+      bar: { x: 0, y: 0, width: 1500, height: 34 },
+      site: { x: 0, y: 34, width: 1500, height: 916 },
     })
   })
   it('HTML full screen hides the bar: the site fills the window from y=0', () => {
@@ -49,6 +49,11 @@ describe('bar state', () => {
     expect(s.bg).toBe('#101012')
     expect(s.fg).toBe('#ffffff')
     expect(s.bar).toMatch(/^#[0-9a-f]{6}$/)
+  })
+  it('the active tab wears the color read from the top of its page, only as a plain hex', () => {
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: '#16161a' }).bg).toBe('#16161a')
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: 'red;}' }).bg).toBe('#101012')
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: null }).bg).toBe('#101012')
   })
   it('the bar is the site color a step toward the text color', () => {
     expect(barColor('#000000', '#ffffff')).toBe('#0d0d0d')

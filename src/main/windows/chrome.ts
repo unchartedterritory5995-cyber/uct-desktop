@@ -5,8 +5,8 @@ import { isBarSender, type ShellSenderEvent } from '../app-shell'
 import type { Rect } from './display'
 import { MAX_TABS, TAB_ICONS, type BarTab } from './tabs'
 
-// 38 px since the tabs (owner 2026-12-13): a tab needs room for its label and close button.
-export const BAR_HEIGHT = 38
+// 34 px with the tabs (owner 2026-12-13: "a little thinner" than the first 38): room for a tab's label and X.
+export const BAR_HEIGHT = 34
 export const WINDOW_TITLE = 'UCT Intelligence'
 const DEFAULT_BG = '#101012'
 const DEFAULT_FG = '#ffffff'
@@ -67,12 +67,13 @@ function barTab(t: unknown): BarTab | null {
 }
 
 /** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
-export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean }): BarState {
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null }): BarState {
   const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
   return {
     canGoBack: input.canGoBack === true,
     canGoForward: input.canGoForward === true,
-    bg: HEX.test(input.bg) ? input.bg : DEFAULT_BG,
+    // The active tab wears the color at the top of its page when the app could read it (a plain hex only).
+    bg: typeof input.tabBg === 'string' && HEX.test(input.tabBg) ? input.tabBg : HEX.test(input.bg) ? input.bg : DEFAULT_BG,
     bar: barColor(input.bg, input.fg),
     fg: HEX.test(input.fg) ? input.fg : DEFAULT_FG,
     tabs,

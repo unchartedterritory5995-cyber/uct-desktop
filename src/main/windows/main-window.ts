@@ -19,7 +19,7 @@ import {
   makeBarHandler,
   WINDOW_TITLE,
 } from './chrome'
-import { colorrefToCss } from './titlebar-color'
+import { colorrefToCss, parseCssColor } from './titlebar-color'
 import { currentCaptionColors, onThemeChange } from './titlebar'
 import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
 import { createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
@@ -103,6 +103,19 @@ interface Tab {
   guard?: LoadGuard
   dispose?: () => void
 }
+
+// The color at the top edge of the page, under the tabs: the first painted background from the element there up.
+const READ_TOP = `(() => {
+  let el = document.elementFromPoint(Math.min(240, innerWidth - 1), 1)
+  for (; el; el = el.parentElement) {
+    const c = getComputedStyle(el).backgroundColor
+    if (c && c !== 'transparent' && !/^rgba\\(.*,\\s*0\\)$/.test(c)) return c
+  }
+  return document.body ? getComputedStyle(document.body).backgroundColor : ''
+})()`
+const TOP_POLL_MS = 1500
+
+const toHex = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
 
 const clock = { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) }
 
@@ -248,6 +261,11 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       })
     }
     site.on('did-finish-load', sendState) // a start in the tray never fires 'hide'
+    for (const ev of ['did-finish-load', 'did-navigate-in-page'] as const) {
+      site.on(ev as 'did-finish-load', () => {
+        if (t.id === model.active()) void readTop()
+      })
+    }
     site.on('did-finish-load', () => {
       if (t.id === model.active() && !site.isDestroyed()) site.focus()
     })
@@ -285,6 +303,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     }
     if (t.view && !win.contentView.children.includes(t.view)) win.contentView.addChildView(t.view)
     if (t.site && !t.site.isDestroyed() && win.isFocused()) t.site.focus()
+    void readTop()
     pushBar()
     remember()
     sendState()
@@ -356,6 +375,20 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     if (onShortcut(input)) event.preventDefault()
   })
 
+  // ---- the active tab's top color: the tab and the page under it are one surface ----
+  let tabBg: string | null = null
+  async function readTop(): Promise<void> {
+    const site = activeTab().site
+    if (!site || site.isDestroyed() || site.isLoading()) return
+    const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
+    const rgb = parseCssColor(value)
+    const hex = rgb ? `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}` : null
+    if (hex === tabBg) return
+    tabBg = hex
+    pushBar()
+  }
+  const topTimer = setInterval(() => void readTop(), TOP_POLL_MS)
+
   // ---- title bar page ----
   void bar.loadURL(`${APP_SHELL_ORIGIN}/bar.html`).catch(() => undefined)
   function pushBar(): void {
@@ -369,6 +402,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       bg: colorrefToCss(colors.caption),
       fg: colorrefToCss(colors.text),
       canAdd: model.canAdd(),
+      tabBg,
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined
@@ -529,6 +563,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
 
   win.on('closed', () => {
     quitting = true
+    clearInterval(topTimer)
     for (const t of tabs.values()) t.guard?.dispose()
     offTheme()
     ipcMain.removeListener(CHANNELS.retry, onRetry)
