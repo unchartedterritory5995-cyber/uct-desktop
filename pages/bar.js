@@ -5,19 +5,52 @@ const add = document.getElementById('add')
 const SVG = 'http://www.w3.org/2000/svg'
 
 // Icon shapes by NAME. The app sends only a name from its fixed list; anything else draws the plain page.
+// The website rail's own icons (app/src/components/ui/UIcon.jsx, 24 px grid), drawn the same way, so each tab
+// wears its section's rail icon. Each is a list of [tag, attributes]; built with createElementNS, never markup.
+const P = (d, extra) => ['path', Object.assign({ d }, extra || {})]
 const ICONS = {
-  charts: 'M2 13 V3 M2 13 H14 M5 10 V7 M8 11 V5 M11 9 V4',
-  breadth: 'M2 12 L6 8 L9 10 L14 4 M10 4 H14 V8',
-  terminal: 'M2.5 4 H13.5 V13.5 H2.5 Z M2.5 7 H13.5 M5.5 2 V5 M10.5 2 V5',
-  wire: 'M3 3 H11 V13 H3 Z M11 6 H13 V12 A1 1 0 0 1 11 13 M5 6 H9 M5 8.5 H9 M5 11 H8',
-  news: 'M3 3 H11 V13 H3 Z M11 6 H13 V12 A1 1 0 0 1 11 13 M5 6 H9 M5 8.5 H9 M5 11 H8',
-  screener: 'M7 12 A5 5 0 1 1 7 2 A5 5 0 0 1 7 12 Z M10.5 10.5 L14 14',
-  flow: 'M2 5 H11 L9 3 M14 11 H5 L7 13',
-  book: 'M2 3 Q5 2 8 4 Q11 2 14 3 V13 Q11 12 8 14 Q5 12 2 13 Z M8 4 V14',
-  journal: 'M4 2 H12 V14 H4 Z M6 5 H10 M6 8 H10',
-  settings: 'M8 10 A2 2 0 1 1 8 6 A2 2 0 0 1 8 10 Z M8 1.5 V3.5 M8 12.5 V14.5 M1.5 8 H3.5 M12.5 8 H14.5 M3.4 3.4 L4.8 4.8 M11.2 11.2 L12.6 12.6 M3.4 12.6 L4.8 11.2 M11.2 4.8 L12.6 3.4',
-  new: 'M8 3 V13 M3 8 H13',
-  page: 'M4 2 H10 L12 4 V14 H4 Z',
+  charts: [P('M3.5 20.5h17M5 15l4-4 3.5 2.5L20 6M16 6h4v4')],
+  breadth: [P('M5 13.5v5.5M10 9.5v9.5M15 6v13M20 11v8', { 'stroke-width': '2.1' })],
+  terminal: [['rect', { x: '3.5', y: '5', width: '17', height: '15.5', rx: '2.2' }], P('M3.5 9.5h17M8 3.5v3M16 3.5v3')],
+  wire: [P('M4 5.5h11v13.5H5.2A1.2 1.2 0 0 1 4 17.8z'), P('M15 8.5h3.8a1.2 1.2 0 0 1 1.2 1.2v8.1a1.2 1.2 0 0 1-1.2 1.2'), P('M7 9h5M7 12h5M7 15h3')],
+  sparkle: [P('M12 3l1.9 5.6L19 10l-5.1 1.5L12 17l-1.9-5.5L5 10l5.1-1.4z')],
+  star: [P('M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z')],
+  screener: [P('M3.5 5h17l-6.5 7.5V19l-4 2v-8.5z')],
+  flow: [P('M12 3.2l8.2 4.6-8.2 4.6-8.2-4.6z'), P('M3.8 12.2l8.2 4.6 8.2-4.6'), P('M3.8 16.6l8.2 4.6 8.2-4.6')],
+  flag: [P('M5.5 21V3.8M5.5 3.8h10.5l-2 4 2 4H5.5')],
+  bolt: [P('M13 2.5L5 13h5.2l-1.2 8.5L19 10.5h-5.3z')],
+  clock: [['circle', { cx: '12', cy: '12', r: '8.5' }], P('M12 7.2V12l3.2 2')],
+  book: [P('M12 6.6C10.4 5 7 4.6 4 5.1v13.2c3-.5 6.4-.1 8 1.5 1.6-1.6 5-2 8-1.5V5.1c-3-.5-6.4-.1-8 1.5z'), P('M12 6.6v13.7')],
+  formulas: [['rect', { x: '4.5', y: '8', width: '5', height: '8', rx: '1' }], P('M7 4.5V8M7 16v3.5'), ['rect', { x: '14.5', y: '9.5', width: '5', height: '5.5', rx: '1' }], P('M17 6v3.5M17 15v3')],
+  desk: [['rect', { x: '3', y: '4', width: '18', height: '12', rx: '1.8' }], P('M7 9.5h6M7 12h4'), P('M8 20h8M12 16v4')],
+  journal: [['rect', { x: '5', y: '3.5', width: '14', height: '17', rx: '2.2' }], P('M9 3.5v17M12 8.5h4M12 11.5h4')],
+  shield: [P('M12 3l7 2.8v5.4c0 4.4-3 7.8-7 9.3-4-1.5-7-4.9-7-9.3V5.8z'), P('M9 11.6l2.1 2.1 3.7-3.9')],
+  community: [['circle', { cx: '9', cy: '8.5', r: '3' }], P('M3.5 19c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5'), ['circle', { cx: '16.5', cy: '9.5', r: '2.4' }], P('M15.2 14.3c2.6.2 4.6 1.8 5.2 4.7')],
+  chat: [P('M21 11.4a7.6 7.6 0 0 1-11 6.8L4.5 19.8l1.6-4.9A7.6 7.6 0 1 1 21 11.4z')],
+  settings: [['circle', { cx: '12', cy: '12', r: '3.1' }], P('M12 2.5v2.6M12 18.9v2.6M21.5 12h-2.6M5.1 12H2.5M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8M18.7 18.7l-1.8-1.8M7.1 7.1L5.3 5.3')],
+  new: [P('M12 5v14M5 12h14')],
+  page: [P('M6 3h8l4 4v14H6z'), P('M14 3v4h4')],
+}
+ICONS.news = ICONS.wire
+
+/** One rail icon at `size` px: the rail's 24 px drawing, its stroke a touch heavier at this small size. */
+function iconOf(name, size) {
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  for (const [tag, attrs] of Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS.page) {
+    const el = document.createElementNS(SVG, tag)
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+    svg.appendChild(el)
+  }
+  return svg
 }
 
 function svgOf(width, viewBox, d, extra) {
@@ -43,7 +76,7 @@ function tabElement(t, only) {
   el.tabIndex = 0
   el.title = t.label
   el.style.setProperty('-webkit-app-region', 'no-drag')
-  const ic = svgOf(14, '0 0 16 16', Object.hasOwn(ICONS, t.icon) ? ICONS[t.icon] : ICONS.page, { 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+  const ic = iconOf(t.icon, 15)
   ic.setAttribute('class', 'ic')
   el.appendChild(ic)
   const label = document.createElement('span')
@@ -87,6 +120,15 @@ window.__uctBar = (state) => {
   else root.removeProperty('--rail')
   if (state.line) root.setProperty('--line', String(state.line))
   else root.removeProperty('--line')
+  const frame = Number(state.frame)
+  if (frame >= 1 && frame <= 4) document.documentElement.dataset.frame = String(frame)
+  document.documentElement.dataset.corner = state.corner === 'search' || state.corner === 'arrows' ? state.corner : 'rail'
+  const railBtn = document.getElementById('rail')
+  const railLabel = state.corner === 'search' ? 'Search (Ctrl+K)' : 'Open the sidebar'
+  railBtn.setAttribute('aria-label', railLabel)
+  railBtn.title = railLabel
+  if (Number.isInteger(state.barHeight)) document.documentElement.style.setProperty('--bar-h', state.barHeight + 'px')
+  else delete document.documentElement.dataset.frame
   back.disabled = state.canGoBack !== true
   forward.disabled = state.canGoForward !== true
   const tabs = Array.isArray(state.tabs) ? state.tabs : []
@@ -98,6 +140,9 @@ back.addEventListener('click', () => {
 })
 forward.addEventListener('click', () => {
   if (!forward.disabled && window.uctBar) window.uctBar.forward()
+})
+document.getElementById('rail').addEventListener('click', () => {
+  if (window.uctBar && window.uctBar.rail) window.uctBar.rail()
 })
 add.addEventListener('click', () => {
   if (window.uctBar) window.uctBar.newTab()

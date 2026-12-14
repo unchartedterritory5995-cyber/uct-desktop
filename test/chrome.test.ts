@@ -40,7 +40,7 @@ describe('layoutRects', () => {
 describe('bar state', () => {
   it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'tabs'])
+    expect(Object.keys(s).sort()).toEqual(['bar', 'barHeight', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'corner', 'fg', 'frame', 'line', 'rail', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
     expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
@@ -96,7 +96,7 @@ describe('bar state', () => {
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
     const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
     expect(script).toBe(
-      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"frame":0,"barHeight":30,"corner":"rail","tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
     )
   })
 })

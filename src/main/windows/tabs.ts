@@ -15,7 +15,8 @@ import { rememberablePath } from '../last-page'
 export const MAX_TABS = 6
 const LABEL_MAX = 40
 
-export const TAB_ICONS = ['charts', 'breadth', 'terminal', 'wire', 'screener', 'flow', 'book', 'journal', 'news', 'settings', 'page', 'new'] as const
+// The website rail's own icons (UIcon), one per section, so a tab wears the same icon as its rail item.
+export const TAB_ICONS = ['charts', 'breadth', 'terminal', 'wire', 'screener', 'flow', 'book', 'journal', 'news', 'settings', 'page', 'new', 'sparkle', 'star', 'flag', 'bolt', 'clock', 'formulas', 'desk', 'shield', 'community', 'chat'] as const
 export type TabIcon = (typeof TAB_ICONS)[number]
 
 /** The new-tab page's choices. The page sends a key; the path comes from here. */
@@ -39,9 +40,17 @@ const BY_FIRST_SEGMENT: Record<string, { label: string; icon: TabIcon }> = {
   'morning-wire': { label: 'Morning Wire', icon: 'wire' },
   screener: { label: 'Screener', icon: 'screener' },
   'options-flow': { label: 'Options Flow', icon: 'flow' },
-  'live-flow': { label: 'Live Flow', icon: 'flow' },
-  'live-massive': { label: 'Live Flow', icon: 'flow' },
-  'flow-scoreboard': { label: 'Flow Record', icon: 'flow' },
+  'live-flow': { label: 'Live Flow', icon: 'bolt' },
+  'live-massive': { label: 'Live Flow', icon: 'bolt' },
+  'flow-scoreboard': { label: 'Flow Record', icon: 'flag' },
+  'ai-search': { label: 'AI Search', icon: 'sparkle' },
+  'uct-20': { label: 'UCT 20', icon: 'star' },
+  catalysts: { label: 'Catalysts History', icon: 'clock' },
+  formulas: { label: 'Formula Reference', icon: 'formulas' },
+  desk: { label: 'The Desk', icon: 'desk' },
+  'portfolio-heat': { label: 'Portfolio Risk', icon: 'shield' },
+  community: { label: 'Community', icon: 'community' },
+  support: { label: 'Support', icon: 'chat' },
   'model-book': { label: 'Model Book', icon: 'book' },
   'setup-library': { label: 'Setup Library', icon: 'book' },
   journal: { label: 'Journal', icon: 'journal' },

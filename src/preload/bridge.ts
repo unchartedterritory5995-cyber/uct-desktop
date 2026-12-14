@@ -48,6 +48,8 @@ export interface BarBridge {
   newTab(): void
   selectTab(id: number): void
   closeTab(id: number): void
+  /** Opens the site's side rail (the corner button). */
+  rail(): void
 }
 
 const tabId = (id: unknown): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
@@ -65,6 +67,7 @@ export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): Ba
     closeTab: (id) => {
       if (tabId(id)) ipc.send(CHANNELS.barCloseTab, id)
     },
+    rail: () => ipc.send(CHANNELS.barRail),
   }
 }
 

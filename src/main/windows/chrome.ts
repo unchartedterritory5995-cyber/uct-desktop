@@ -16,13 +16,40 @@ const SITE_CLOSE_TIMEOUT_MS = 4000
 const size = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0)
 
 /** Bar over site. In HTML full screen the site covers the whole window from y=0. */
-export function layoutRects(content: { width: number; height: number }, htmlFullScreen: boolean): { bar: Rect; site: Rect } {
+/** The website's side rail (NavBar.module.css): in a frame trial the rail runs to the top and the bar starts after it. */
+export const RAIL_WIDTH = 60
+
+/**
+ * ⚗️ TRIAL (owner 2026-12-13): three whole-window frames to compare, picked at launch with UCT_DESKTOP_FRAME=1|2|3.
+ * 0 = today's bar across the top. 1 = framed card, 2 = full-height rail, 3 = one surface. In 1-3 the site's view
+ * fills the window and its rail (with the real compass) reaches the top; the bar is laid over the rest of the top.
+ */
+export function frameTrial(value: unknown): 0 | 1 | 2 | 3 | 4 {
+  const n = Number(value)
+  return n === 1 || n === 2 || n === 3 || n === 4 ? n : 0
+}
+
+/** 4 = Chrome: the bar across the whole top again, near Chrome's height (owner: 40 then a little smaller), tabs from the left edge. */
+export const CHROME_BAR_HEIGHT = 36
+
+/** The bar's height in a frame trial. */
+export function barHeightFor(frame: number, override: unknown = process.env.UCT_DESKTOP_BAR_H): number {
+  const n = Number(override)
+  if (Number.isInteger(n) && n >= 24 && n <= 48) return n // ⚗️ trial: a height to try (UCT_DESKTOP_BAR_H)
+  return frame === 4 ? CHROME_BAR_HEIGHT : BAR_HEIGHT
+}
+
+export function layoutRects(content: { width: number; height: number }, htmlFullScreen: boolean, frame = 0): { bar: Rect; site: Rect } {
   const width = size(content.width)
   const height = size(content.height)
   if (htmlFullScreen) {
     return { bar: { x: 0, y: 0, width, height: 0 }, site: { x: 0, y: 0, width, height } }
   }
-  const barHeight = Math.min(BAR_HEIGHT, height)
+  const barHeight = Math.min(barHeightFor(frame), height)
+  if (frame > 0 && frame < 4) {
+    const x = Math.min(RAIL_WIDTH, width)
+    return { bar: { x, y: 0, width: width - x, height: barHeight }, site: { x: 0, y: 0, width, height } }
+  }
   return {
     bar: { x: 0, y: 0, width, height: barHeight },
     site: { x: 0, y: barHeight, width, height: height - barHeight },
@@ -39,6 +66,11 @@ export interface BarState {
   /** The site's side rail and its edge line, drawn over the back/forward corner; null: the bar's own color, no line. */
   rail: string | null
   line: string | null
+  /** The frame trial (frameTrial): the bar page styles itself by it, and its height in px. */
+  frame: number
+  barHeight: number
+  /** ⚗️ What the corner button does in frame 4 (UCT_DESKTOP_CORNER): open the sidebar, or the site's Search. */
+  corner: 'rail' | 'search' | 'arrows'
   tabs: BarTab[]
   canAdd: boolean
 }
@@ -70,17 +102,25 @@ function barTab(t: unknown): BarTab | null {
 }
 
 /** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
-export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null }): BarState {
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null; frame?: number; corner?: unknown }): BarState {
   const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
+  const frame = frameTrial(input.frame)
+  const hex = (v: unknown): string | null => (typeof v === 'string' && HEX.test(v) ? v : null)
+  const own = barColor(input.bg, input.fg)
+  // The bar's color by frame: the rail's (1, one dark frame), its own lighter step (0, 2), the page's (3).
+  const bar = frame === 1 ? hex(input.railBg) ?? own : frame === 3 ? hex(input.tabBg) ?? own : own
   return {
     canGoBack: input.canGoBack === true,
     canGoForward: input.canGoForward === true,
     // The active tab wears the color at the top of its page when the app could read it (a plain hex only).
     bg: typeof input.tabBg === 'string' && HEX.test(input.tabBg) ? input.tabBg : HEX.test(input.bg) ? input.bg : DEFAULT_BG,
-    bar: barColor(input.bg, input.fg),
+    bar,
     fg: HEX.test(input.fg) ? input.fg : DEFAULT_FG,
     rail: typeof input.railBg === 'string' && HEX.test(input.railBg) ? input.railBg : null,
     line: typeof input.railLine === 'string' && HEX.test(input.railLine) ? input.railLine : null,
+    frame,
+    barHeight: barHeightFor(frame),
+    corner: input.corner === 'search' || input.corner === 'arrows' ? input.corner : 'rail',
     tabs,
     canAdd: input.canAdd === true && tabs.length < MAX_TABS,
   }
