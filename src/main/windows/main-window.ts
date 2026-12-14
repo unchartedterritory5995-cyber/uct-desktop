@@ -119,10 +119,12 @@ const READ_TOP = `(() => {
   }
   const nums = (c) => (String(c).match(/[\\d.]+/g) || []).map(Number)
   const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), ${TOP_Y}))
-  let rail = null, line = null, w = null
+  let rail = null, line = null, w = null, open = false
   for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
     const r = el.getBoundingClientRect()
-    if (r.left > 1 || r.right > 90) break
+    if (r.left > 1 || r.right > 260) break
+    // The rail pops open over the page on hover (a fixed panel, 60 -> 200px): the corner keeps what it read at rest.
+    if (r.right > 62 && getComputedStyle(el).position === 'fixed') { open = true; break }
     if (Math.abs(r.right - 60) <= 2) {
       rail = paint(el)
       w = r.right
@@ -135,7 +137,7 @@ const READ_TOP = `(() => {
       break
     }
   }
-  return JSON.stringify({ top, rail, line, w })
+  return JSON.stringify({ top, rail, line, w, open })
 })()`
 const TOP_POLL_MS = 1500
 
@@ -425,7 +427,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
-    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown } = {}
+    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown; open?: unknown } = {}
     try {
       const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
       if (parsed && typeof parsed === 'object') read = parsed as typeof read
@@ -436,7 +438,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     // rail; the corner over it must shrink with it, or their edges miss each other).
     const zoom = site.getZoomFactor() / (bar.isDestroyed() ? 1 : bar.getZoomFactor() || 1)
     const w = typeof read.w === 'number' ? Math.round(read.w * zoom * 10) / 10 : null
-    const next = [asHex(read.top), asHex(read.rail), asHex(read.line), w] as const
+    // While the rail is popped open its edge is not under the corner: keep the corner as it was at rest (its color,
+    // line and width), so hovering the rail changes nothing up here.
+    const open = read.open === true
+    const next = [asHex(read.top), open ? railBg : asHex(read.rail), open ? railLine : asHex(read.line), open ? railWidth : w] as const
     if (next[0] === tabBg && next[1] === railBg && next[2] === railLine && next[3] === railWidth) return
     ;[tabBg, railBg, railLine, railWidth] = next
     pushBar()
