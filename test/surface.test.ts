@@ -83,7 +83,7 @@ describe('the title bar bridge', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildBarBridge(ipc, O)).toBeNull()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'rail'])
+    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab'])
     expect(b.back.length).toBe(0)
     b.back()
     b.forward()

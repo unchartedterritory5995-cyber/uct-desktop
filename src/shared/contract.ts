@@ -27,7 +27,6 @@ export const CHANNELS = {
   barNewTab: 'uct:bar-new-tab',
   barSelectTab: 'uct:bar-select-tab',
   barCloseTab: 'uct:bar-close-tab',
-  barRail: 'uct:bar-rail',
   newTabOpen: 'uct:new-tab-open',
 } as const
 

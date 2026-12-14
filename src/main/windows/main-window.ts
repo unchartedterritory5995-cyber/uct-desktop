@@ -15,8 +15,6 @@ import {
   createSiteCloser,
   forceTitle,
   layoutRects,
-  frameTrial,
-  barHeightFor,
   makeBackHandler,
   makeBarHandler,
   WINDOW_TITLE,
@@ -106,29 +104,7 @@ interface Tab {
   dispose?: () => void
 }
 
-const FRAME = frameTrial(process.env.UCT_DESKTOP_FRAME)
-
-// ⚗️ Frame trial: the site's own layout under the bar. Its main column starts below the bar (the rail alone reaches
-// the top); in frame 1 the page is a card with a rounded corner inside a frame the rail's color.
-const SITE_FRAME = `(() => {
-  const f = ${FRAME < 4 ? FRAME : 0}
-  let s = document.getElementById('uct-desk-frame')
-  if (!f) { if (s) s.remove(); return }
-  if (!s) { s = document.createElement('style'); s.id = 'uct-desk-frame'; (document.head || document.documentElement).appendChild(s) }
-  const nav = document.querySelector('nav[class*="_nav_"]')
-  const rail = nav ? getComputedStyle(nav).backgroundColor : ''
-  const h = ${barHeightFor(FRAME)}
-  let css = 'main[class*="_main_"]{margin-top:' + h + 'px!important;height:calc(100% - ' + h + 'px)!important;min-height:0!important}'
-  if (f === 1) {
-    // One dark frame around the page: the page's own color taken 40% toward black.
-    const n = (getComputedStyle(document.body).backgroundColor.match(/[\\d.]+/g) || []).map(Number)
-    const frame = n.length >= 3 ? 'rgb(' + Math.round(n[0] * 0.6) + ', ' + Math.round(n[1] * 0.6) + ', ' + Math.round(n[2] * 0.6) + ')' : rail
-    css += 'div[class*="_shell_"],nav[class*="_nav_"]{background:' + frame + '!important}nav[class*="_nav_"]{border-right-color:transparent!important}main[class*="_main_"]{border-top-left-radius:10px;clip-path:inset(0 round 10px 0 0 0);box-shadow:inset 1px 1px 0 rgba(255,255,255,0.08)}'
-  }
-  if (s.textContent !== css) s.textContent = css
-})()`
-const CORNER = process.env.UCT_DESKTOP_CORNER === 'search' || process.env.UCT_DESKTOP_CORNER === 'arrows' ? process.env.UCT_DESKTOP_CORNER : 'rail'
-const TOP_Y = FRAME && FRAME < 4 ? barHeightFor(FRAME) + 1 : 1
+const TOP_Y = 1
 
 // Read from the page, as plain rgb() strings the app validates: the color at the top edge under the tabs (the
 // active tab wears it), the side rail's color at its top, and the rail's right edge line laid over that color
@@ -181,12 +157,11 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     backgroundColor: '#0a0a0c',
     title: WINDOW_TITLE,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { height: barHeightFor(FRAME), color: startBar, symbolColor: colorrefToCss(start.text) },
+    titleBarOverlay: { height: BAR_HEIGHT, color: startBar, symbolColor: colorrefToCss(start.text) },
     // The window's own contents stay empty: the title bar and the tabs are views laid on it.
     webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
-  // The title bar page is a view of its own, always the top one, so a frame trial can let the site's rail reach
-  // the top of the window beside it. No website, no bridge.
+  // The title bar page is a view of its own, always the top one, laid over the top of the window.
   const barView = new WebContentsView({
     webPreferences: {
       partition: PARTITION,
@@ -201,7 +176,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   win.contentView.addChildView(barView)
   {
     const [w0, h0] = win.getContentSize()
-    barView.setBounds(layoutRects({ width: w0, height: h0 }, false, FRAME).bar)
+    barView.setBounds(layoutRects({ width: w0, height: h0 }, false).bar)
   }
   const bar = barView.webContents
   const phase = options.onPhase ?? (() => undefined)
@@ -225,7 +200,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   function relayout(): void {
     if (win.isDestroyed()) return
     const [width, height] = win.getContentSize()
-    const rects = layoutRects({ width, height }, fullScreen.isHtml(), FRAME)
+    const rects = layoutRects({ width, height }, fullScreen.isHtml())
     for (const t of tabs.values()) t.view?.setBounds(rects.site)
     barView.setBounds(rects.bar)
   }
@@ -287,7 +262,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     t.view = view
     t.site = site
     const [width, height] = win.getContentSize()
-    view.setBounds(layoutRects({ width, height }, fullScreen.isHtml(), FRAME).site)
+    view.setBounds(layoutRects({ width, height }, fullScreen.isHtml()).site)
 
     if (firstTab) {
       firstTab = false
@@ -323,7 +298,6 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     site.on('did-finish-load', sendState) // a start in the tray never fires 'hide'
     for (const ev of ['did-finish-load', 'did-navigate-in-page'] as const) {
       site.on(ev as 'did-finish-load', () => {
-        if (FRAME && FRAME < 4) void site.executeJavaScript(SITE_FRAME).catch(() => undefined)
         if (t.id === model.active()) void readTop()
       })
     }
@@ -448,7 +422,6 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   async function readTop(): Promise<void> {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
-    if (FRAME && FRAME < 4) await site.executeJavaScript(SITE_FRAME).catch(() => undefined)
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
     let read: { top?: unknown; rail?: unknown; line?: unknown } = {}
     try {
@@ -480,8 +453,6 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       tabBg,
       railBg,
       railLine,
-      frame: FRAME,
-      corner: CORNER,
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined
@@ -499,7 +470,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     // The native window buttons wear the bar's color.
     if (state.bar !== overlayColor && !win.isDestroyed()) {
       overlayColor = state.bar
-      win.setTitleBarOverlay({ height: barHeightFor(FRAME), color: state.bar, symbolColor: state.fg })
+      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: state.bar, symbolColor: state.fg })
     }
   }
   // 'did-finish-load' can still report isLoading(), which pushBar skips: push again once loading has stopped,
@@ -512,7 +483,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       const bg = colorrefToCss(colors.caption)
       const fg = colorrefToCss(colors.text)
       overlayColor = barColor(bg, fg)
-      win.setTitleBarOverlay({ height: barHeightFor(FRAME), color: overlayColor, symbolColor: fg })
+      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: overlayColor, symbolColor: fg })
     }
     pushBar()
   })
@@ -542,19 +513,6 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const onNewTab = makeBarHandler(barId, () => newTab())
   const onSelect = makeBarHandler(barId, (id) => select(id!), true)
   const onClose = makeBarHandler(barId, (id) => closeTab(id!), true)
-  // The corner button opens the site's rail: the rail opens on hover, so the page is told the pointer is on it.
-  const onRail = makeBarHandler(barId, () => {
-    const site = activeTab().site
-    if (!site || site.isDestroyed()) return
-    site.focus()
-    if (CORNER === 'search') {
-      // The site's own Search (its rail button, the same as Ctrl+K).
-      void site.executeJavaScript(`(() => { const b = document.querySelector('nav button[class*="_searchTrigger_"]'); if (b) b.click() })()`).catch(() => undefined)
-      return
-    }
-    site.sendInputEvent({ type: 'mouseMove', x: 30, y: 200 })
-  })
-  ipcMain.on(CHANNELS.barRail, onRail)
   ipcMain.on(CHANNELS.barBack, onBack)
   ipcMain.on(CHANNELS.barForward, onForward)
   ipcMain.on(CHANNELS.barNewTab, onNewTab)
@@ -670,7 +628,6 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     offTheme()
     ipcMain.removeListener(CHANNELS.retry, onRetry)
     ipcMain.removeListener(CHANNELS.barBack, onBack)
-    ipcMain.removeListener(CHANNELS.barRail, onRail)
     ipcMain.removeListener(CHANNELS.barForward, onForward)
     ipcMain.removeListener(CHANNELS.barNewTab, onNewTab)
     ipcMain.removeListener(CHANNELS.barSelectTab, onSelect)

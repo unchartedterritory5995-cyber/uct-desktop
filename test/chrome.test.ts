@@ -18,11 +18,11 @@ import { colorrefToCss, captionColors } from '../src/main/windows/titlebar-color
 import type { Clock } from '../src/main/load-guard'
 
 describe('layoutRects', () => {
-  it('puts a 30 px bar (room for tabs) over the site, which fills the rest', () => {
-    expect(BAR_HEIGHT).toBe(30)
+  it('puts a 36 px bar (room for tabs) over the site, which fills the rest', () => {
+    expect(BAR_HEIGHT).toBe(36)
     expect(layoutRects({ width: 1500, height: 950 }, false)).toEqual({
-      bar: { x: 0, y: 0, width: 1500, height: 30 },
-      site: { x: 0, y: 30, width: 1500, height: 920 },
+      bar: { x: 0, y: 0, width: 1500, height: 36 },
+      site: { x: 0, y: 36, width: 1500, height: 914 },
     })
   })
   it('HTML full screen hides the bar: the site fills the window from y=0', () => {
@@ -40,7 +40,7 @@ describe('layoutRects', () => {
 describe('bar state', () => {
   it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bar', 'barHeight', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'corner', 'fg', 'frame', 'line', 'rail', 'tabs'])
+    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
     expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
@@ -96,7 +96,7 @@ describe('bar state', () => {
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
     const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
     expect(script).toBe(
-      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"frame":0,"barHeight":30,"corner":"rail","tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
     )
   })
 })

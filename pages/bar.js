@@ -120,15 +120,6 @@ window.__uctBar = (state) => {
   else root.removeProperty('--rail')
   if (state.line) root.setProperty('--line', String(state.line))
   else root.removeProperty('--line')
-  const frame = Number(state.frame)
-  if (frame >= 1 && frame <= 4) document.documentElement.dataset.frame = String(frame)
-  document.documentElement.dataset.corner = state.corner === 'search' || state.corner === 'arrows' ? state.corner : 'rail'
-  const railBtn = document.getElementById('rail')
-  const railLabel = state.corner === 'search' ? 'Search (Ctrl+K)' : 'Open the sidebar'
-  railBtn.setAttribute('aria-label', railLabel)
-  railBtn.title = railLabel
-  if (Number.isInteger(state.barHeight)) document.documentElement.style.setProperty('--bar-h', state.barHeight + 'px')
-  else delete document.documentElement.dataset.frame
   back.disabled = state.canGoBack !== true
   forward.disabled = state.canGoForward !== true
   const tabs = Array.isArray(state.tabs) ? state.tabs : []
@@ -140,9 +131,6 @@ back.addEventListener('click', () => {
 })
 forward.addEventListener('click', () => {
   if (!forward.disabled && window.uctBar) window.uctBar.forward()
-})
-document.getElementById('rail').addEventListener('click', () => {
-  if (window.uctBar && window.uctBar.rail) window.uctBar.rail()
 })
 add.addEventListener('click', () => {
   if (window.uctBar) window.uctBar.newTab()
