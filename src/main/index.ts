@@ -17,7 +17,8 @@ import { CHANNELS } from '../shared/contract'
 import { createConsentStore, createMicrophoneGate } from './policy/microphone'
 import { nodeLogFs, nodeStoreFs } from './store-fs'
 import { createElectronPlacement } from './windows/placement-electron'
-import { createMainWindow, MAIN_WINDOW_NAME } from './windows/main-window'
+import { createMainWindow, MAIN_WINDOW_NAME, type MainWindow } from './windows/main-window'
+import { parseSavedTabs } from './windows/tabs'
 import { followSiteTheme, installThemedTitleBars } from './windows/titlebar'
 import { createTelemetry, netCode, reasonCode } from './telemetry'
 import { autoUpdater as appUpdater } from 'electron-updater'
@@ -116,7 +117,7 @@ if (!app.requestSingleInstanceLock()) {
     log.record('main-unhandled-rejection', { message: reason instanceof Error ? reason.message : String(reason) }),
   )
   app.on('render-process-gone', (_e, wc, d) => {
-    log.record('render-process-gone', { reason: d.reason, exitCode: d.exitCode, main: wc.id === siteContents?.id })
+    log.record('render-process-gone', { reason: d.reason, exitCode: d.exitCode, main: mainWin?.isTab(wc) ?? false })
     if (d.reason !== 'clean-exit') telemetry?.report('renderer_crash', reasonCode(d.reason))
   })
   app.on('child-process-gone', (_e, d) => {
@@ -126,14 +127,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => log.endSession('quit'))
 
   let main: BrowserWindow | undefined
-  let siteContents: Electron.WebContents | undefined
+  let mainWin: MainWindow | undefined // every tab's website contents count as the main window
   const clock = { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) }
 
   // Close means quit. The website hears onBeforeQuit and has 500 ms to ack before we close.
   const quit = createQuitController({
     clock,
     sendBeforeQuit: () => {
-      if (siteContents && !siteContents.isDestroyed()) siteContents.send(CHANNELS.beforeQuit)
+      for (const wc of mainWin?.sites() ?? []) wc.send(CHANNELS.beforeQuit)
     },
     finalize: () => app.quit(),
   })
@@ -173,12 +174,11 @@ if (!app.requestSingleInstanceLock()) {
     installThemedTitleBars()
     const consent = createConsentStore({ file: join(app.getPath('userData'), 'microphone-consent.json'), fs: nodeStoreFs })
     const microphoneGate = createMicrophoneGate({ store: consent })
-    let mainContentsId = -1 // the SITE contents: notifications and the bridge belong to it
-    let barContentsId = -1
+    let barContentsId = -1 // the SITE contents (every tab): notifications and the bridge belong to them
     installPolicy(
       session.fromPartition(PARTITION),
       ORIGIN,
-      (c) => c.id === mainContentsId,
+      (c) => mainWin?.isTab(c) ?? false,
       createElectronPlacement(),
       (c) => c.id === barContentsId,
       microphoneGate,
@@ -234,7 +234,8 @@ if (!app.requestSingleInstanceLock()) {
       windows: () => BrowserWindow.getAllWindows(),
       send: (state) => {
         log.record('desk-visibility', { state })
-        for (const wc of sitePages()) wc.send(CHANNELS.deskVisibility, state)
+        // A background tab stays 'hidden' whatever the desk does (main-window.ts tells it when it comes back).
+        for (const wc of sitePages()) wc.send(CHANNELS.deskVisibility, mainWin?.isBackground(wc) ? 'hidden' : state)
       },
     })
     const deskUpdate = () => setImmediate(() => desk.update())
@@ -245,7 +246,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('web-contents-created', (_e, wc) => {
       wc.on('did-finish-load', () => {
         const state = desk.current()
-        if (state && !wc.isDestroyed() && wc.getURL().startsWith(ORIGIN)) wc.send(CHANNELS.deskVisibility, state)
+        if (state && !wc.isDestroyed() && wc.getURL().startsWith(ORIGIN)) wc.send(CHANNELS.deskVisibility, mainWin?.isBackground(wc) ? 'hidden' : state)
       })
     })
 
@@ -253,8 +254,30 @@ if (!app.requestSingleInstanceLock()) {
     // Reopen on the member's last page (last-page.ts): what they expect, and on "/" the site waits for
     // the sign-in check before it starts fetching the page's code.
     const lastPage = createLastPage({ file: join(app.getPath('userData'), 'last-page.json'), fs: nodeStoreFs, origin: ORIGIN })
+    // The tabs reopen too (tabs.ts): only plain app paths are kept, the same rule as last-page.json.
+    const tabsFile = join(app.getPath('userData'), 'tabs.json')
+    let restoreTabs = null
+    try {
+      restoreTabs = parseSavedTabs(nodeStoreFs.readFile(tabsFile), ORIGIN)
+    } catch {
+      /* none yet: one tab on the last page */
+    }
+    let lastTabsJson = ''
     const created = createMainWindow({
       startPath: lastPage.startPath(),
+      restoreTabs,
+      deskState: () => desk.current(),
+      saveTabs: (t) => {
+        const json = JSON.stringify(t)
+        if (json === lastTabsJson) return
+        lastTabsJson = json
+        try {
+          nodeStoreFs.writeFile(`${tabsFile}.tmp`, json)
+          nodeStoreFs.rename(`${tabsFile}.tmp`, tabsFile)
+        } catch {
+          /* a failed write keeps the old tabs; never an error in the main process */
+        }
+      },
       stayHidden: () => (residency ? residency.isHidden() : startHidden),
       // The main window reopens where the member left it (its own store; pop-outs keep desk-layout.json).
       placement: createElectronPlacement({ file: 'main-window.json', isName: (n) => n === MAIN_WINDOW_NAME }),
@@ -264,18 +287,22 @@ if (!app.requestSingleInstanceLock()) {
     })
     // Every full page load of the website in a launch's first minute, with its path and status: a launch
     // that loads the site twice (a reload, a redirect) shows up here, in ms from process start.
-    for (const ev of ['did-navigate', 'did-navigate-in-page'] as const) {
-      created.site.on(ev as 'did-navigate', (_e: unknown, url: string) => lastPage.note(url))
-    }
+    mainWin = created
     let launchNavs = 0
-    created.site.on('did-navigate', (_e, url, code) => {
-      if (launchNavs >= 5 || performance.now() > 60_000 || !url.startsWith(ORIGIN)) return
-      launchNavs++
-      log.record('launch-navigation', { n: launchNavs, path: new URL(url).pathname, code, ms: Math.round(performance.now()) })
+    created.onTab(({ site }) => {
+      // The last page is the page of the tab on screen.
+      for (const ev of ['did-navigate', 'did-navigate-in-page'] as const) {
+        site.on(ev as 'did-navigate', (_e: unknown, url: string) => {
+          if (created.site === site) lastPage.note(url)
+        })
+      }
+      site.on('did-navigate', (_e, url, code) => {
+        if (launchNavs >= 5 || performance.now() > 60_000 || !url.startsWith(ORIGIN)) return
+        launchNavs++
+        log.record('launch-navigation', { n: launchNavs, path: new URL(url).pathname, code, ms: Math.round(performance.now()) })
+      })
     })
     const win = created.win
-    siteContents = created.site
-    mainContentsId = created.site.id
     barContentsId = created.bar.id
     let resetting = false
     main = win
@@ -360,7 +387,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
     // A page-level beforeunload guard (unsaved text) can cancel a quit and would repeat on every X.
-    created.site.on('will-prevent-unload', (event) => {
+    created.onTab(({ site }) => site.on('will-prevent-unload', (event) => {
+      if (created.isClosingTab(site)) return // a tab's own X: main-window.ts asks about that tab alone
       created.closer.promptShown()
       const leave = quit.handleUnloadPrevented(() => {
         // A modal parented to a hidden window may never surface, and this one blocks the main
@@ -384,7 +412,7 @@ if (!app.requestSingleInstanceLock()) {
         created.closer.reset() // Stay: a later X must work again
         residency?.quitCancelled() // ...and hide to the tray again, not quit
       }
-    })
+    }))
     win.on('session-end', () => {
       // Never install an update while Windows is shutting down or restarting (os-restart.ts).
       updateHub.sessionEnding()
@@ -393,30 +421,32 @@ if (!app.requestSingleInstanceLock()) {
       log.endSession('session-end')
       quit.requestQuit('session-end')
     })
-    created.site.on('unresponsive', () => {
-      log.record('site-unresponsive')
-      telemetry?.report('site_unresponsive')
-    })
-    created.site.on('responsive', () => log.record('site-responsive'))
-    created.site.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
-      if (isMainFrame && code !== -3) {
-        log.record('load-failed', { code, description, url }) // -3 is ERR_ABORTED
-        telemetry?.report('load_failed', netCode(code))
-      }
-    })
-    // One launch_ok per run, on the site's first successful main-frame load: the site's own origin
-    // with an HTTP status under 400 (the offline/error page loads into this same view and must not
-    // count). A failed send stays queued on disk and is retried every 15 minutes and on the next launch.
     let launchReported = false
-    let lastStatus = 0
-    created.site.on('did-navigate', (_e, _url, httpResponseCode) => {
-      lastStatus = httpResponseCode
-    })
-    created.site.on('did-finish-load', () => {
-      if (launchReported || created.site.isDestroyed()) return
-      if (!created.site.getURL().startsWith(ORIGIN) || lastStatus <= 0 || lastStatus >= 400) return
-      launchReported = true
-      telemetry?.report('launch_ok')
+    created.onTab(({ site }) => {
+      site.on('unresponsive', () => {
+        log.record('site-unresponsive')
+        telemetry?.report('site_unresponsive')
+      })
+      site.on('responsive', () => log.record('site-responsive'))
+      site.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
+        if (isMainFrame && code !== -3) {
+          log.record('load-failed', { code, description, url }) // -3 is ERR_ABORTED
+          telemetry?.report('load_failed', netCode(code))
+        }
+      })
+      // One launch_ok per run, on the first successful main-frame load of any tab: the site's own origin
+      // with an HTTP status under 400 (the offline/error page loads into the same view and must not
+      // count). A failed send stays queued on disk and is retried every 15 minutes and on the next launch.
+      let lastStatus = 0
+      site.on('did-navigate', (_e, _url, httpResponseCode) => {
+        lastStatus = httpResponseCode
+      })
+      site.on('did-finish-load', () => {
+        if (launchReported || site.isDestroyed()) return
+        if (!site.getURL().startsWith(ORIGIN) || lastStatus <= 0 || lastStatus >= 400) return
+        launchReported = true
+        telemetry?.report('launch_ok')
+      })
     })
     if (telemetry) {
       const retry = setInterval(() => void telemetry.flush(), 15 * 60_000)
@@ -465,7 +495,10 @@ if (!app.requestSingleInstanceLock()) {
                 try {
                   await performReset(
                     {
-                      destroyChildren: () => BrowserWindow.getAllWindows().filter((w) => w !== win).forEach((w) => w.destroy()),
+                      destroyChildren: () => {
+                        BrowserWindow.getAllWindows().filter((w) => w !== win).forEach((w) => w.destroy())
+                        created.closeOtherTabs()
+                      },
                       showShell: () => created.showError('reset'),
                       clearStorage: async (cookies) => {
                         await ses.clearStorageData({ storages: resetStorages(cookies) })
@@ -485,18 +518,28 @@ if (!app.requestSingleInstanceLock()) {
       ),
     )
 
-    const recovery = createRecovery({
-      win: { webContents: created.site, isDestroyed: () => win.isDestroyed() || created.site.isDestroyed() } as unknown as RecoverableWindow,
-      now: () => Date.now(),
-      dialog: { showMessageBox: (o) => dialog.showMessageBox(win, o) },
-      clock,
-      getChildren: () => BrowserWindow.getAllWindows().filter((w) => w !== win),
-      showError: (k) => void created.showError(k),
+    // Crash and hang recovery for every tab. Only the first tab's recovery may close the pop-outs (as the
+    // single site view always did); a background tab crashing must not take the member's boards down.
+    const recoveries: { dispose(): void }[] = []
+    let firstRecovery = true
+    created.onTab(({ site, showError }) => {
+      const mayCloseChildren = firstRecovery
+      firstRecovery = false
+      const recovery = createRecovery({
+        win: { webContents: site, isDestroyed: () => win.isDestroyed() || site.isDestroyed() } as unknown as RecoverableWindow,
+        now: () => Date.now(),
+        dialog: { showMessageBox: (o) => dialog.showMessageBox(win, o) },
+        clock,
+        getChildren: () => (mayCloseChildren ? BrowserWindow.getAllWindows().filter((w) => w !== win) : []),
+        showError: (k) => void showError(k),
+      })
+      recoveries.push(recovery)
+      site.once('destroyed', () => recovery.dispose())
+      followSiteTheme(site)
     })
     win.once('closed', () => {
-      recovery.dispose()
+      for (const r of recoveries) r.dispose()
       residency?.dispose()
     })
-    followSiteTheme(created.site)
   })
 }

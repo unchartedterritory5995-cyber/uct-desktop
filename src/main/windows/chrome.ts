@@ -3,8 +3,10 @@
 import type { Clock } from '../load-guard'
 import { isBarSender, type ShellSenderEvent } from '../app-shell'
 import type { Rect } from './display'
+import { MAX_TABS, TAB_ICONS, type BarTab } from './tabs'
 
-export const BAR_HEIGHT = 32
+// 30 px with the tabs (owner 2026-12-13: thinner twice, 38 then 34): still room for a tab's label and X.
+export const BAR_HEIGHT = 36
 export const WINDOW_TITLE = 'UCT Intelligence'
 const DEFAULT_BG = '#101012'
 const DEFAULT_FG = '#ffffff'
@@ -29,18 +31,59 @@ export function layoutRects(content: { width: number; height: number }, htmlFull
 
 export interface BarState {
   canGoBack: boolean
+  canGoForward: boolean
   bg: string
+  /** The bar itself: the site's background a step toward the text color. The native buttons wear it too. */
+  bar: string
   fg: string
-  title: string
+  /** The site's side rail and its edge line, drawn over the back/forward corner; null: the bar's own color, no line. */
+  rail: string | null
+  line: string | null
+  tabs: BarTab[]
+  canAdd: boolean
 }
 
-/** The only data the bar page ever receives: a boolean, two plain hex colors and a constant. */
-export function barState(input: { canGoBack: boolean; bg: string; fg: string }): BarState {
+const LABEL_MAX = 40
+const BAR_MIX = 0.05
+
+/** `bg` moved BAR_MIX of the way to `fg`: on the dark theme a step lighter, on a light one a step darker. */
+export function barColor(bg: string, fg: string): string {
+  const a = HEX.test(bg) ? bg : DEFAULT_BG
+  const b = HEX.test(fg) ? fg : DEFAULT_FG
+  const ch = (h: string, i: number): number => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16)
+  const out = [0, 1, 2].map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * BAR_MIX))
+  return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** One tab as the bar may see it: an integer id, a plain short label, a known icon name, a boolean. */
+function barTab(t: unknown): BarTab | null {
+  if (!t || typeof t !== 'object') return null
+  const { id, label, icon, active } = t as Record<string, unknown>
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) return null
+  const text = typeof label === 'string' ? label.slice(0, LABEL_MAX) : ''
+  return {
+    id,
+    label: text || WINDOW_TITLE,
+    icon: (TAB_ICONS as readonly string[]).includes(icon as string) ? (icon as BarTab['icon']) : 'page',
+    active: active === true,
+  }
+}
+
+/** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null }): BarState {
+  const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
+  const bar = barColor(input.bg, input.fg)
   return {
     canGoBack: input.canGoBack === true,
-    bg: HEX.test(input.bg) ? input.bg : DEFAULT_BG,
+    canGoForward: input.canGoForward === true,
+    // The active tab wears the color at the top of its page when the app could read it (a plain hex only).
+    bg: typeof input.tabBg === 'string' && HEX.test(input.tabBg) ? input.tabBg : HEX.test(input.bg) ? input.bg : DEFAULT_BG,
+    bar,
     fg: HEX.test(input.fg) ? input.fg : DEFAULT_FG,
-    title: WINDOW_TITLE,
+    rail: typeof input.railBg === 'string' && HEX.test(input.railBg) ? input.railBg : null,
+    line: typeof input.railLine === 'string' && HEX.test(input.railLine) ? input.railLine : null,
+    tabs,
+    canAdd: input.canAdd === true && tabs.length < MAX_TABS,
   }
 }
 
@@ -65,6 +108,23 @@ export function makeBackHandler(deps: BackDeps): (event: { sender: { id: number 
   return (event) => {
     if (event.sender.id !== deps.barId() || !isBarSender(event)) return
     if (deps.canGoBack()) deps.goBack()
+  }
+}
+
+/**
+ * Any other bar action (forward, new tab, select tab, close tab): honoured only from the bar's own
+ * contents, top frame, on bar.html. A tab id must be a positive integer; `act` decides whether it exists.
+ */
+export function makeBarHandler(
+  barId: () => number,
+  act: (tabId: number | undefined) => void,
+  needsTab = false,
+): (event: { sender: { id: number } } & ShellSenderEvent, tabId?: unknown) => void {
+  return (event, tabId) => {
+    if (event.sender.id !== barId() || !isBarSender(event)) return
+    if (!needsTab) return act(undefined)
+    if (typeof tabId !== 'number' || !Number.isInteger(tabId) || tabId < 1) return
+    act(tabId)
   }
 }
 

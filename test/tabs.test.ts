@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest'
+import { createTabModel, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
+
+const O = 'https://uctintelligence.com'
+
+describe('tab model', () => {
+  it('starts with one tab, active', () => {
+    const m = createTabModel()
+    expect(m.ids()).toEqual([1])
+    expect(m.active()).toBe(1)
+  })
+  it('a new tab opens right after the active one and becomes active', () => {
+    const m = createTabModel(3, 0)
+    expect(m.add()).toBe(4)
+    expect(m.ids()).toEqual([1, 4, 2, 3])
+    expect(m.active()).toBe(4)
+  })
+  it(`holds at most ${MAX_TABS} tabs`, () => {
+    const m = createTabModel()
+    for (let i = 1; i < MAX_TABS; i++) expect(m.add()).not.toBeNull()
+    expect(m.canAdd()).toBe(false)
+    expect(m.add()).toBeNull()
+    expect(m.count()).toBe(MAX_TABS)
+    expect(createTabModel(99).count()).toBe(MAX_TABS)
+  })
+  it('the last tab cannot close; closing the active tab activates its left neighbor', () => {
+    const m = createTabModel(3, 1) // 1 [2] 3
+    expect(m.close(2)).toBe(true)
+    expect(m.active()).toBe(1)
+    expect(m.close(1)).toBe(true)
+    expect(m.active()).toBe(3)
+    expect(m.close(3)).toBe(false)
+    expect(m.close(42)).toBe(false)
+  })
+  it('closing a background tab keeps the active one', () => {
+    const m = createTabModel(3, 2)
+    m.close(1)
+    expect(m.active()).toBe(3)
+  })
+  it('Ctrl+Tab wraps both ways; Ctrl+1..8 pick a tab, Ctrl+9 the last', () => {
+    const m = createTabModel(3, 0)
+    expect(m.cycle(-1)).toBe(3)
+    expect(m.cycle(1)).toBe(1)
+    expect(m.selectIndex(2)).toBe(2)
+    expect(m.selectIndex(9)).toBe(3)
+    expect(m.selectIndex(5)).toBeNull()
+    expect(m.selectIndex(0)).toBeNull()
+    expect(m.active()).toBe(3)
+  })
+  it('select refuses an unknown id', () => {
+    const m = createTabModel(2, 0)
+    expect(m.select(9)).toBe(false)
+    expect(m.active()).toBe(1)
+  })
+})
+
+describe('what a tab shows', () => {
+  it('the label is the page title without the app name, else the page name', () => {
+    expect(tabLabel('Charts — UCT Intelligence', `${O}/charts`, O)).toBe('Charts')
+    expect(tabLabel('Breadth | UCT Intelligence', `${O}/breadth`, O)).toBe('Breadth')
+    expect(tabLabel('UCT Intelligence', `${O}/model-book`, O)).toBe('Model Book')
+    expect(tabLabel('', `${O}/unknown`, O)).toBe('UCT Intelligence')
+    expect(tabLabel('a‮b\u0007c', `${O}/unknown`, O)).toBe('abc')
+    expect(tabLabel('y'.repeat(80), `${O}/unknown`, O)).toHaveLength(40)
+    // a known page keeps its own name unless the title says more about it
+    expect(tabLabel('Charts · NVDA — UCT Intelligence', `${O}/charts`, O)).toBe('Charts · NVDA')
+    expect(tabLabel('UCT Intelligence — 10 subscriptions in 1', `${O}/charts`, O)).toBe('Charts')
+    expect(tabLabel('UCT Intelligence — 10 subscriptions in 1', `${O}/login`, O)).toBe('Sign in')
+    expect(tabLabel('UCT Intelligence — 10 subscriptions in 1', `${O}/`, O)).toBe('UCT Intelligence')
+  })
+  it('the icon follows the page; anything off the app is a plain page', () => {
+    expect(iconFor(`${O}/charts/abc`, O)).toBe('charts')
+    expect(iconFor(`${O}/breadth`, O)).toBe('breadth')
+    expect(iconFor(`${O}/whatever`, O)).toBe('page')
+    expect(iconFor('https://evil.example/charts', O)).toBe('page')
+    expect(iconFor('app-shell://shell/error.html', O)).toBe('page')
+  })
+  it('every new-tab choice is a plain app path with a known icon', () => {
+    for (const p of NEW_TAB_PAGES) {
+      expect(p.path).toMatch(/^\/[a-z-]+$/)
+      expect(p.key).toMatch(/^[a-z]{1,20}$/)
+      expect(TAB_ICONS).toContain(p.icon)
+    }
+  })
+})
+
+describe('remembered tabs', () => {
+  it('keeps only plain app paths, never a query, a token or a sign-in page', () => {
+    const s = savedTabs([`${O}/charts`, `${O}/breadth?t=secret`, `${O}/login`, 'app-shell://shell/newtab.html', `${O}/model-book`], 4, O)
+    expect(s).toEqual({ paths: ['/charts', '/', '/', null, '/model-book'], active: 4 })
+  })
+  it('reads back only what it would write', () => {
+    expect(parseSavedTabs(JSON.stringify({ paths: ['/charts', '/login', 7, null, '/', 'https://evil.example/x', '/breadth'], active: 3 }), O)).toEqual({
+      paths: ['/charts', '/', '/', null, '/', '/'],
+      active: 3,
+    })
+    expect(parseSavedTabs(JSON.stringify({ paths: ['/charts'], active: 9 }), O)).toEqual({ paths: ['/charts'], active: 0 })
+    expect(parseSavedTabs('not json', O)).toBeNull()
+    expect(parseSavedTabs(JSON.stringify({ paths: [] }), O)).toBeNull()
+    expect(parseSavedTabs(JSON.stringify({ paths: Array(20).fill('/charts'), active: 0 }), O)!.paths).toHaveLength(MAX_TABS)
+  })
+})

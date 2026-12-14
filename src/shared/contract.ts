@@ -22,6 +22,12 @@ export const CHANNELS = {
   restartToUpdate: 'uct:restart-to-update',
   retry: 'uct:retry',
   barBack: 'uct:bar-back',
+  // Title bar tabs (2026-12-13): only bar.html may send these, only the new-tab page may send newTabOpen.
+  barForward: 'uct:bar-forward',
+  barNewTab: 'uct:bar-new-tab',
+  barSelectTab: 'uct:bar-select-tab',
+  barCloseTab: 'uct:bar-close-tab',
+  newTabOpen: 'uct:new-tab-open',
 } as const
 
 export interface DesktopInfo {

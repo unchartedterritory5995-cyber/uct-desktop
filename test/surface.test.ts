@@ -59,26 +59,48 @@ describe('exposed surface', () => {
   })
 })
 
-describe('the error page bridge', () => {
-  it('exposes only retry, and only on the app-shell origin', () => {
+describe('the shell pages bridge', () => {
+  it('exposes only retry and openPage, and only on the app-shell origin', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildShellBridge(ipc, O)).toBeNull()
     const s = buildShellBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(s)).toEqual(['retry'])
+    expect(Object.keys(s)).toEqual(['retry', 'openPage'])
     s.retry()
     expect(sent).toEqual([CHANNELS.retry])
+  })
+  it('openPage sends only a short lowercase key, never a URL', () => {
+    const { ipc, sent } = fakeIpc()
+    const s = buildShellBridge(ipc, 'app-shell://shell')!
+    for (const bad of ['https://evil.example', '/charts', 'Charts', '', 'a'.repeat(21), 7, null]) s.openPage(bad as never)
+    expect(sent).toEqual([])
+    s.openPage('charts')
+    expect(sent).toEqual([CHANNELS.newTabOpen])
   })
 })
 
 describe('the title bar bridge', () => {
-  it('exposes only back(), takes no argument, and only on the app-shell origin', () => {
+  it('exposes only navigation and tab actions, and only on the app-shell origin', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildBarBridge(ipc, O)).toBeNull()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(b)).toEqual(['back'])
+    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab'])
     expect(b.back.length).toBe(0)
     b.back()
-    expect(sent).toEqual([CHANNELS.barBack])
+    b.forward()
+    b.newTab()
+    expect(sent).toEqual([CHANNELS.barBack, CHANNELS.barForward, CHANNELS.barNewTab])
+  })
+  it('a tab action carries only a positive integer id', () => {
+    const { ipc, sent } = fakeIpc()
+    const b = buildBarBridge(ipc, 'app-shell://shell')!
+    for (const bad of ['1', 0, -2, 1.5, NaN, null, { id: 1 }]) {
+      b.selectTab(bad as never)
+      b.closeTab(bad as never)
+    }
+    expect(sent).toEqual([])
+    b.selectTab(2)
+    b.closeTab(3)
+    expect(sent).toEqual([CHANNELS.barSelectTab, CHANNELS.barCloseTab])
   })
 })
 

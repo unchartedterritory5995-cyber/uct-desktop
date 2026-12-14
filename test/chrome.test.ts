@@ -8,18 +8,21 @@ import {
   forceTitle,
   layoutRects,
   makeBackHandler,
+  makeBarHandler,
+  barColor,
   WINDOW_TITLE,
 } from '../src/main/windows/chrome'
-import { APP_SHELL_ORIGIN, isBarSender, resolveShellFile, SHELL_FILES } from '../src/main/app-shell'
+import { APP_SHELL_ORIGIN, isBarSender, isNewTabSender, resolveShellFile, SHELL_FILES } from '../src/main/app-shell'
+import { MAX_TABS } from '../src/main/windows/tabs'
 import { colorrefToCss, captionColors } from '../src/main/windows/titlebar-color'
 import type { Clock } from '../src/main/load-guard'
 
 describe('layoutRects', () => {
-  it('puts a 32 px bar over the site, which fills the rest', () => {
-    expect(BAR_HEIGHT).toBe(32)
+  it('puts a 36 px bar (room for tabs) over the site, which fills the rest', () => {
+    expect(BAR_HEIGHT).toBe(36)
     expect(layoutRects({ width: 1500, height: 950 }, false)).toEqual({
-      bar: { x: 0, y: 0, width: 1500, height: 32 },
-      site: { x: 0, y: 32, width: 1500, height: 918 },
+      bar: { x: 0, y: 0, width: 1500, height: 36 },
+      site: { x: 0, y: 36, width: 1500, height: 914 },
     })
   })
   it('HTML full screen hides the bar: the site fills the window from y=0', () => {
@@ -35,20 +38,97 @@ describe('layoutRects', () => {
 })
 
 describe('bar state', () => {
-  it('has a fixed shape with a constant title and a strict boolean', () => {
+  it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bg', 'canGoBack', 'fg', 'title'])
-    expect(s.title).toBe('UCT Intelligence')
+    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
+    expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
   it('refuses anything that is not a plain hex color', () => {
     const s = barState({ canGoBack: false, bg: '#fff;}</style><script>x()</script>', fg: 'url(javascript:1)' })
     expect(s.bg).toBe('#101012')
     expect(s.fg).toBe('#ffffff')
+    expect(s.bar).toMatch(/^#[0-9a-f]{6}$/)
+  })
+  it('the rail color and line reach the bar only as plain hex, else null', () => {
+    const s = barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', railBg: '#0c0c0f', railLine: '#202024' })
+    expect([s.rail, s.line]).toEqual(['#0c0c0f', '#202024'])
+    const bad = barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', railBg: 'url(x)', railLine: '1px solid red' })
+    expect([bad.rail, bad.line]).toEqual([null, null])
+  })
+  it('the active tab wears the color read from the top of its page, only as a plain hex', () => {
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: '#16161a' }).bg).toBe('#16161a')
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: 'red;}' }).bg).toBe('#101012')
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: null }).bg).toBe('#101012')
+  })
+  it('the bar is the site color a step toward the text color', () => {
+    expect(barColor('#000000', '#ffffff')).toBe('#0d0d0d')
+    expect(barColor('#ffffff', '#000000')).toBe('#f2f2f2')
+    expect(barColor('nope', 'nope')).toBe(barColor('#101012', '#ffffff'))
+  })
+  it('each tab reaches the bar as an integer id, a short plain label, a known icon name and a boolean', () => {
+    const s = barState({
+      canGoBack: false,
+      bg: '#101012',
+      fg: '#ffffff',
+      canAdd: true,
+      tabs: [
+        { id: 1, label: 'Charts', icon: 'charts', active: true, url: 'https://x' },
+        { id: 2, label: 'x'.repeat(500), icon: 'javascript:alert(1)', active: 'yes' },
+        { id: 0, label: 'bad id', icon: 'page', active: false },
+        { id: 2.5, label: 'bad id', icon: 'page', active: false },
+        null,
+        { id: 3, label: '', icon: 'news', active: false },
+      ],
+    })
+    expect(s.tabs).toEqual([
+      { id: 1, label: 'Charts', icon: 'charts', active: true },
+      { id: 2, label: 'x'.repeat(40), icon: 'page', active: false },
+      { id: 3, label: 'UCT Intelligence', icon: 'news', active: false },
+    ])
+    expect(s.canAdd).toBe(true)
+  })
+  it('never offers + once the bar holds the most tabs', () => {
+    const tabs = Array.from({ length: MAX_TABS }, (_, i) => ({ id: i + 1, label: 't', icon: 'page', active: i === 0 }))
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', canAdd: true, tabs }).canAdd).toBe(false)
+    expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', canAdd: true, tabs: [...tabs, ...tabs] }).tabs).toHaveLength(MAX_TABS)
   })
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
-    const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' }))
-    expect(script).toBe('window.__uctBar && window.__uctBar({"canGoBack":true,"bg":"#101012","fg":"#ffffff","title":"UCT Intelligence"})')
+    const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
+    expect(script).toBe(
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+    )
+  })
+})
+
+describe('bar actions', () => {
+  const f = (url: string, parent: unknown = null) => ({ senderFrame: { url, parent } })
+  it('are honoured only from bar.html, top frame, in the bar contents; tab ids must be positive integers', () => {
+    const got: (number | undefined)[] = []
+    const handle = makeBarHandler(() => 7, (id) => void got.push(id), true)
+    handle({ sender: { id: 8 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, 2) // another contents
+    handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`, {}) }, 2) // a subframe
+    handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/error.html`) }, 2) // another shell page
+    handle({ sender: { id: 7 }, ...f('https://uctintelligence.com/') }, 2) // the website
+    for (const bad of ['2', 0, -1, 1.5, NaN, null, undefined, { id: 2 }]) handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, bad)
+    expect(got).toEqual([])
+    handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, 2)
+    expect(got).toEqual([2])
+  })
+  it('an action without a tab takes no argument', () => {
+    let n = 0
+    const handle = makeBarHandler(() => 7, (id) => {
+      expect(id).toBeUndefined()
+      n++
+    })
+    handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, 'anything')
+    expect(n).toBe(1)
+  })
+  it('the new-tab page is its own sender: not the bar, not the error page', () => {
+    expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/newtab.html`))).toBe(true)
+    expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/newtab.html`, {}))).toBe(false)
+    expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/bar.html`))).toBe(false)
+    expect(isNewTabSender(f('https://uctintelligence.com/newtab.html'))).toBe(false)
   })
 })
 

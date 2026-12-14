@@ -5,20 +5,52 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src app-shell://shell">
 <title>UCT Intelligence</title>
 <style>
-  :root { --bg: #101012; --fg: #ffffff; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
-  header { position: relative; height: 32px; -webkit-app-region: drag; }
-  #back { position: absolute; left: 0; top: 0; width: 46px; height: 32px; border: 0; background: transparent; color: var(--fg); cursor: pointer; -webkit-app-region: no-drag; font-size: 16px; line-height: 32px; padding: 0; }
-  #back:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
-  #back:disabled { opacity: 0.35; cursor: default; }
-  #back:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
-  #title { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 12px; line-height: 32px; pointer-events: none; }
+  /* --bg: the color at the very top of the page in the active tab, so that tab and the page are one surface.
+     --bar: the bar, a step off the site's background, the same color the native window buttons are painted.
+     --fg: text. Gold marks only the active tab's icon. */
+  :root { --bg: #0d0d10; --bar: #141417; --fg: #f2f0ea; --gold: #c9a55a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bar); color: var(--fg); font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+  header { position: relative; height: 36px; display: flex; align-items: stretch; box-sizing: border-box; -webkit-app-region: drag; }
+  button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
+  button:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+
+  /* Exactly as wide as the site's side rail (60 px, NavBar.module.css), so the first tab starts on the rail's edge. */
+  /* The site's rail runs up to the top of the window: this corner wears the rail's color and its edge line. */
+  .nav { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset -1px 0 0 var(--line, transparent); }
+  .nav button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
+  .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+  .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
+
+  /* The tab strip leaves room for the native window buttons (138 px) and a strip of empty bar to drag by. */
+  /* Each tab is as wide as its full name (up to 280 px); only when the bar runs out of room do they shrink. */
+  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 5px; min-width: 0; max-width: calc(100vw - 138px - 60px - 72px); }
+  .tab { position: relative; flex: 0 1 auto; width: max-content; min-width: 64px; max-width: 280px; height: 31px; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 14px; border-radius: 9px 9px 0 0; font-size: 12.5px; cursor: default; outline: none; color: color-mix(in srgb, var(--fg) 58%, transparent); }
+  /* A tab you point at lights a little, its name brightens. */
+  .tab:not(.on):hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: color-mix(in srgb, var(--fg) 82%, transparent); }
+  .tab.on { background: var(--bg); color: var(--fg); box-shadow: 1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent), -1px 0 0 color-mix(in srgb, var(--fg) 6%, transparent); }
+  .tab svg.ic { flex: 0 0 15px; }
+  .tab.on svg.ic { color: var(--gold); }
+  .tab .label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Room for the X is kept (it shows on hover, so nothing moves) but tight: the X sits 6 px after the name. */
+  .tab .x { margin-left: -2px; }
+  .tab .x { flex: 0 0 18px; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; opacity: 0; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+  .tab:hover .x, .tab.on .x, .tab .x:focus-visible { opacity: 1; }
+  .tab .x:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
+  .only .x { display: none; } /* the last tab cannot close */
+
+  #add { width: 26px; height: 26px; margin: 0 0 3px 6px; align-self: flex-end; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+  #add:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+  #add[hidden] { display: none; }
 </style>
 </head>
 <body>
 <header>
-  <button id="back" type="button" aria-label="Back" title="Back" disabled>&#8592;</button>
-  <div id="title">UCT Intelligence</div>
+  <div class="nav">
+    <button id="back" type="button" aria-label="Back" title="Back (Alt+Left)" disabled><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+    <button id="forward" type="button" aria-label="Forward" title="Forward (Alt+Right)" disabled><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L11 8 L6 13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+  </div>
+  <div id="tabs" role="tablist" aria-label="Tabs"></div>
+  <button id="add" type="button" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 V11 M1 6 H11" stroke="currentColor" stroke-width="1.4"/></svg></button>
 </header>
 <script src="app-shell://shell/bar.js"></script>
 </body>
