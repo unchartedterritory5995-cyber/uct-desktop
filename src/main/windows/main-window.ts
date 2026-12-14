@@ -119,12 +119,13 @@ const READ_TOP = `(() => {
   }
   const nums = (c) => (String(c).match(/[\\d.]+/g) || []).map(Number)
   const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), ${TOP_Y}))
-  let rail = null, line = null
+  let rail = null, line = null, w = null
   for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
     const r = el.getBoundingClientRect()
     if (r.left > 1 || r.right > 90) break
     if (Math.abs(r.right - 60) <= 2) {
       rail = paint(el)
+      w = r.right
       const cs = getComputedStyle(el)
       if (parseFloat(cs.borderRightWidth) > 0) {
         const [lr, lg, lb, la = 1] = nums(cs.borderRightColor), [br, bg, bb] = nums(rail)
@@ -134,7 +135,7 @@ const READ_TOP = `(() => {
       break
     }
   }
-  return JSON.stringify({ top, rail, line })
+  return JSON.stringify({ top, rail, line, w })
 })()`
 const TOP_POLL_MS = 1500
 
@@ -415,6 +416,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   let tabBg: string | null = null
   let railBg: string | null = null
   let railLine: string | null = null
+  let railWidth: number | null = null
   const asHex = (value: unknown): string | null => {
     const rgb = parseCssColor(value)
     return rgb ? `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}` : null
@@ -423,16 +425,20 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
-    let read: { top?: unknown; rail?: unknown; line?: unknown } = {}
+    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown } = {}
     try {
       const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
       if (parsed && typeof parsed === 'object') read = parsed as typeof read
     } catch {
       /* nothing usable: the defaults */
     }
-    const next = [asHex(read.top), asHex(read.rail), asHex(read.line)] as const
-    if (next[0] === tabBg && next[1] === railBg && next[2] === railLine) return
-    ;[tabBg, railBg, railLine] = next
+    // The rail's width as the bar sees it: its CSS width times the page's zoom (a member's Ctrl+minus shrinks the
+    // rail; the corner over it must shrink with it, or their edges miss each other).
+    const zoom = site.getZoomFactor() / (bar.isDestroyed() ? 1 : bar.getZoomFactor() || 1)
+    const w = typeof read.w === 'number' ? Math.round(read.w * zoom * 10) / 10 : null
+    const next = [asHex(read.top), asHex(read.rail), asHex(read.line), w] as const
+    if (next[0] === tabBg && next[1] === railBg && next[2] === railLine && next[3] === railWidth) return
+    ;[tabBg, railBg, railLine, railWidth] = next
     pushBar()
   }
   const topTimer = setInterval(() => void readTop(), TOP_POLL_MS)
@@ -453,6 +459,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       tabBg,
       railBg,
       railLine,
+      railWidth,
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined
