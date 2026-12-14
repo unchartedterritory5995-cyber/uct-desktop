@@ -14,16 +14,16 @@
   button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
   button:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
-  /* Exactly as wide as the site's side rail (60 px, NavBar.module.css), so the first tab starts on the rail's edge. */
+  /* Exactly as wide as the site's side rail (60 px at 100%; the app measures it at the page's zoom), so the first tab starts on the rail's edge. */
   /* The site's rail runs up to the top of the window: this corner wears the rail's color and its edge line. */
-  .nav { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset -1px 0 0 var(--line, transparent); }
+  .nav { flex: 0 0 var(--rail-w, 60px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset -1px 0 0 var(--line, transparent); }
   .nav button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
 
   /* The tab strip leaves room for the native window buttons (138 px) and a strip of empty bar to drag by. */
   /* Each tab is as wide as its full name (up to 280 px); only when the bar runs out of room do they shrink. */
-  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 5px; min-width: 0; max-width: calc(100vw - 138px - 60px - 72px); }
+  #tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 2px; padding-top: 5px; min-width: 0; max-width: calc(100vw - 138px - var(--rail-w, 60px) - 72px); }
   .tab { position: relative; flex: 0 1 auto; width: max-content; min-width: 64px; max-width: 280px; height: 31px; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 14px; border-radius: 9px 9px 0 0; font-size: 12.5px; cursor: default; outline: none; color: color-mix(in srgb, var(--fg) 58%, transparent); }
   /* A tab you point at lights a little, its name brightens. */
   .tab:not(.on):hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: color-mix(in srgb, var(--fg) 82%, transparent); }

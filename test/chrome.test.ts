@@ -38,9 +38,17 @@ describe('layoutRects', () => {
 })
 
 describe('bar state', () => {
+  it('carries the rail width at the page zoom, and 60 when it is missing or absurd', () => {
+    const at = (railWidth: unknown) => barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', railWidth: railWidth as number }).railWidth
+    expect(at(54.8)).toBe(54.8)
+    expect(at(null)).toBe(60)
+    expect(at(Number.NaN)).toBe(60)
+    expect(at(5)).toBe(60)
+    expect(at(9999)).toBe(60)
+  })
   it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'tabs'])
+    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'rail', 'railWidth', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
     expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
@@ -96,7 +104,7 @@ describe('bar state', () => {
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
     const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
     expect(script).toBe(
-      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"railWidth":60,"line":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
     )
   })
 })

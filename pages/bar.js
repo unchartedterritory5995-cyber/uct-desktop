@@ -118,6 +118,7 @@ window.__uctBar = (state) => {
   root.setProperty('--fg', String(state.fg))
   if (state.rail) root.setProperty('--rail', String(state.rail))
   else root.removeProperty('--rail')
+  root.setProperty('--rail-w', (Number.isFinite(state.railWidth) ? state.railWidth : 60) + 'px')
   if (state.line) root.setProperty('--line', String(state.line))
   else root.removeProperty('--line')
   back.disabled = state.canGoBack !== true
