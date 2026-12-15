@@ -16,7 +16,10 @@
 
   /* Exactly as wide as the site's side rail (60 px at 100%; the app measures it at the page's zoom), so the first tab starts on the rail's edge. */
   /* The site's rail runs up to the top of the window: this corner wears the rail's color and its edge line. */
-  .nav { flex: 0 0 var(--rail-w, 60px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset -1px 0 0 var(--line, transparent); }
+  /* The edge line is exactly one SCREEN pixel (--hair = 1px / devicePixelRatio) and the corner ends on a whole
+     screen pixel (bar.js snaps --rail-w), as the rail's own border does. A 1 CSS px line at a fractional edge (125%
+     Windows scale, a zoomed page) smeared over two screen pixels: lighter, and a pixel off the rail's line (owner 12-14). */
+  .nav { flex: 0 0 var(--rail-w, 60px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset calc(-1 * var(--hair, 1px)) 0 0 var(--line, transparent); }
   .nav button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
@@ -33,9 +36,18 @@
   .tab .label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Room for the X is kept (it shows on hover, so nothing moves) but tight: the X sits 6 px after the name. */
   .tab .x { margin-left: -2px; }
-  .tab .x { flex: 0 0 18px; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; opacity: 0; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+  /* As in Chrome (owner 12-14): pointing at the X rings it in a small circle that just holds the glyph. */
+  .tab .x { flex: 0 0 16px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; padding: 0; cursor: default; opacity: 0; color: color-mix(in srgb, var(--fg) 60%, transparent); }
   .tab:hover .x, .tab.on .x, .tab .x:focus-visible { opacity: 1; }
-  .tab .x:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
+  .tab .x:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
+  .tab .x:active { background: color-mix(in srgb, var(--fg) 20%, transparent); }
+
+  /* Dragging a tab (owner 12-14): it follows the pointer, the others slide aside to show where it lands. */
+  #tabs.dragging .tab { transition: transform 120ms ease; }
+  #tabs.dragging .tab.lifted { transition: none; z-index: 1; }
+  #tabs.dragging .tab:not(.lifted) { pointer-events: none; }
+  #tabs.dragging .tab .x { visibility: hidden; }
+  #tabs.dragging .tab.lifted .x { visibility: visible; }
   .only .x { display: none; } /* the last tab cannot close */
 
   #add { width: 26px; height: 26px; margin: 0 0 3px 6px; align-self: flex-end; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }

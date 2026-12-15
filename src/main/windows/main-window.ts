@@ -110,14 +110,33 @@ const TOP_Y = 1
 // active tab wears it), the side rail's color at its top, and the rail's right edge line laid over that color
 // (the bar draws both over the back/forward corner, so the rail runs to the top of the window).
 const READ_TOP = `(() => {
+  // Any CSS color (rgb(), color(srgb ...), oklab(), with alpha) to the opaque rgb() it paints over black, read
+  // back from a 1 px canvas: the app parses only rgb().
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 1
+  const g = cv.getContext('2d', { willReadFrequently: true })
+  const alpha = (c) => {
+    g.clearRect(0, 0, 1, 1)
+    g.fillStyle = '#000'
+    g.fillStyle = c
+    g.fillRect(0, 0, 1, 1)
+    return g.getImageData(0, 0, 1, 1).data[3]
+  }
+  const opaque = (c) => {
+    g.fillStyle = '#000'
+    g.fillRect(0, 0, 1, 1)
+    g.fillStyle = c
+    g.fillRect(0, 0, 1, 1)
+    const d = g.getImageData(0, 0, 1, 1).data
+    return 'rgb(' + d[0] + ', ' + d[1] + ', ' + d[2] + ')'
+  }
   const paint = (el) => {
     for (; el; el = el.parentElement) {
       const c = getComputedStyle(el).backgroundColor
-      if (c && c !== 'transparent' && !/^rgba\\(.*,\\s*0\\)$/.test(c)) return c
+      if (c && c !== 'transparent' && alpha(c) > 0) return opaque(c)
     }
-    return document.body ? getComputedStyle(document.body).backgroundColor : ''
+    return document.body ? opaque(getComputedStyle(document.body).backgroundColor) : ''
   }
-  const nums = (c) => (String(c).match(/[\\d.]+/g) || []).map(Number)
   const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), ${TOP_Y}))
   let rail = null, line = null, w = null, open = false
   for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
@@ -130,9 +149,18 @@ const READ_TOP = `(() => {
       w = r.right
       const cs = getComputedStyle(el)
       if (parseFloat(cs.borderRightWidth) > 0) {
-        const [lr, lg, lb, la = 1] = nums(cs.borderRightColor), [br, bg, bb] = nums(rail)
-        const mix = (f, b) => Math.round(f * la + b * (1 - la))
-        if (lr != null && br != null) line = 'rgb(' + mix(lr, br) + ', ' + mix(lg, bg) + ', ' + mix(lb, bb) + ')'
+        // Paint the line over the rail on a 1 px canvas and read the pixel back: exact for every color syntax
+        // the site's themes use (color-mix() computes to color(srgb ...), which reading digits got wrong).
+        try {
+          g.fillStyle = rail
+          g.fillRect(0, 0, 1, 1)
+          g.fillStyle = cs.borderRightColor
+          g.fillRect(0, 0, 1, 1)
+          const d = g.getImageData(0, 0, 1, 1).data
+          line = 'rgb(' + d[0] + ', ' + d[1] + ', ' + d[2] + ')'
+        } catch (e) {
+          line = null
+        }
       }
       break
     }
@@ -525,11 +553,23 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const onNewTab = makeBarHandler(barId, () => newTab())
   const onSelect = makeBarHandler(barId, (id) => select(id!), true)
   const onClose = makeBarHandler(barId, (id) => closeTab(id!), true)
+  // A tab dragged to a new place: only the order changes (no view moves), then the bar and tabs.json follow.
+  const onMove = makeBarHandler(
+    barId,
+    (id, index) => {
+      if (!model.move(id!, index!)) return
+      pushBar()
+      remember()
+    },
+    true,
+    true,
+  )
   ipcMain.on(CHANNELS.barBack, onBack)
   ipcMain.on(CHANNELS.barForward, onForward)
   ipcMain.on(CHANNELS.barNewTab, onNewTab)
   ipcMain.on(CHANNELS.barSelectTab, onSelect)
   ipcMain.on(CHANNELS.barCloseTab, onClose)
+  ipcMain.on(CHANNELS.barMoveTab, onMove)
 
   // The new-tab page picks a page by key; only from newtab.html's top frame, inside one of our tabs.
   const onNewTabOpen = (event: Electron.IpcMainEvent, key: unknown): void => {
@@ -644,6 +684,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     ipcMain.removeListener(CHANNELS.barNewTab, onNewTab)
     ipcMain.removeListener(CHANNELS.barSelectTab, onSelect)
     ipcMain.removeListener(CHANNELS.barCloseTab, onClose)
+    ipcMain.removeListener(CHANNELS.barMoveTab, onMove)
     ipcMain.removeListener(CHANNELS.newTabOpen, onNewTabOpen)
     for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.close() // never leak a view past its window
   })

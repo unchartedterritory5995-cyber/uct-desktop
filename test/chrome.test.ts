@@ -132,6 +132,17 @@ describe('bar actions', () => {
     handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, 'anything')
     expect(n).toBe(1)
   })
+  it('a drag carries a tab id and a small whole-number place, or nothing happens', () => {
+    const got: [number | undefined, number | undefined][] = []
+    const handle = makeBarHandler(() => 7, (id, at) => void got.push([id, at]), true, true)
+    const bar = f(`${APP_SHELL_ORIGIN}/bar.html`)
+    for (const bad of [-1, 1.5, NaN, '1', null, undefined, 64]) handle({ sender: { id: 7 }, ...bar }, 2, bad)
+    handle({ sender: { id: 7 }, ...bar }, 0, 1)
+    handle({ sender: { id: 8 }, ...bar }, 2, 1)
+    expect(got).toEqual([])
+    handle({ sender: { id: 7 }, ...bar }, 2, 0)
+    expect(got).toEqual([[2, 0]])
+  })
   it('the new-tab page is its own sender: not the bar, not the error page', () => {
     expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/newtab.html`))).toBe(true)
     expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/newtab.html`, {}))).toBe(false)

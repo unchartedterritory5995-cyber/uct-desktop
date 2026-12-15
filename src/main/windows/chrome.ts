@@ -122,14 +122,18 @@ export function makeBackHandler(deps: BackDeps): (event: { sender: { id: number 
  */
 export function makeBarHandler(
   barId: () => number,
-  act: (tabId: number | undefined) => void,
+  act: (tabId: number | undefined, index?: number) => void,
   needsTab = false,
-): (event: { sender: { id: number } } & ShellSenderEvent, tabId?: unknown) => void {
-  return (event, tabId) => {
+  needsIndex = false,
+): (event: { sender: { id: number } } & ShellSenderEvent, tabId?: unknown, index?: unknown) => void {
+  return (event, tabId, index) => {
     if (event.sender.id !== barId() || !isBarSender(event)) return
     if (!needsTab) return act(undefined)
     if (typeof tabId !== 'number' || !Number.isInteger(tabId) || tabId < 1) return
-    act(tabId)
+    if (!needsIndex) return act(tabId)
+    // A strip position: a small non-negative integer (the model clamps it to the strip).
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= 64) return
+    act(tabId, index)
   }
 }
 

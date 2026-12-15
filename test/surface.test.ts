@@ -83,7 +83,7 @@ describe('the title bar bridge', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildBarBridge(ipc, O)).toBeNull()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab'])
+    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'moveTab'])
     expect(b.back.length).toBe(0)
     b.back()
     b.forward()
@@ -101,6 +101,14 @@ describe('the title bar bridge', () => {
     b.selectTab(2)
     b.closeTab(3)
     expect(sent).toEqual([CHANNELS.barSelectTab, CHANNELS.barCloseTab])
+  })
+  it('a dragged tab carries only its id and a small whole-number place', () => {
+    const { ipc, sent } = fakeIpc()
+    const b = buildBarBridge(ipc, 'app-shell://shell')!
+    for (const [id, at] of [[0, 1], [2, -1], [2, 1.5], [2, NaN], [2, '1'], [2, 64], ['2', 0]]) b.moveTab(id as never, at as never)
+    expect(sent).toEqual([])
+    b.moveTab(2, 0)
+    expect(sent).toEqual([CHANNELS.barMoveTab])
   })
 })
 

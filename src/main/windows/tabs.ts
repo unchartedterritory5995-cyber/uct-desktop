@@ -107,8 +107,10 @@ export interface TabModel {
   active(): number
   count(): number
   canAdd(): boolean
-  /** A new tab right after the active one (or at the end); returns its id, or null when full. */
+  /** A new tab at the far right, after every open tab (owner 12-14, as in Chrome); returns its id, or null when full. */
   add(): number | null
+  /** Drags `id` to position `index` (0-based, clamped). False for an unknown id or a bad index. The active tab stays active. */
+  move(id: number, index: number): boolean
   /** Closes `id`. Refused (false) for the last tab or an unknown id. The neighbor on the left becomes active. */
   close(id: number): boolean
   select(id: number): boolean
@@ -132,10 +134,17 @@ export function createTabModel(count = 1, activeIndex = 0): TabModel {
     add() {
       if (order.length >= MAX_TABS) return null
       const id = next++
-      const at = order.indexOf(current) + 1
-      order = [...order.slice(0, at), id, ...order.slice(at)]
+      order = [...order, id]
       current = id
       return id
+    },
+    move(id, index) {
+      const i = order.indexOf(id)
+      if (i < 0 || !Number.isInteger(index)) return false
+      const rest = order.filter((x) => x !== id)
+      const at = Math.max(0, Math.min(rest.length, index))
+      order = [...rest.slice(0, at), id, ...rest.slice(at)]
+      return true
     },
     close(id) {
       const i = order.indexOf(id)
