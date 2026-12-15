@@ -48,6 +48,8 @@ export interface BarBridge {
   newTab(): void
   selectTab(id: number): void
   closeTab(id: number): void
+  /** A tab dragged to `index` (0-based) in the strip. */
+  moveTab(id: number, index: number): void
 }
 
 const tabId = (id: unknown): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
@@ -64,6 +66,9 @@ export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): Ba
     },
     closeTab: (id) => {
       if (tabId(id)) ipc.send(CHANNELS.barCloseTab, id)
+    },
+    moveTab: (id, index) => {
+      if (tabId(id) && Number.isInteger(index) && index >= 0 && index < 64) ipc.send(CHANNELS.barMoveTab, id, index)
     },
   }
 }

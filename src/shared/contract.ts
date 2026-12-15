@@ -27,6 +27,8 @@ export const CHANNELS = {
   barNewTab: 'uct:bar-new-tab',
   barSelectTab: 'uct:bar-select-tab',
   barCloseTab: 'uct:bar-close-tab',
+  // A tab dragged to a new place in the strip (owner 12-14): its id and its new 0-based index.
+  barMoveTab: 'uct:bar-move-tab',
   newTabOpen: 'uct:new-tab-open',
 } as const
 

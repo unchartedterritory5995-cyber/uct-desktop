@@ -9,11 +9,29 @@ describe('tab model', () => {
     expect(m.ids()).toEqual([1])
     expect(m.active()).toBe(1)
   })
-  it('a new tab opens right after the active one and becomes active', () => {
+  it('a new tab opens at the far right, whichever tab is active, and becomes active', () => {
     const m = createTabModel(3, 0)
     expect(m.add()).toBe(4)
-    expect(m.ids()).toEqual([1, 4, 2, 3])
+    expect(m.ids()).toEqual([1, 2, 3, 4])
     expect(m.active()).toBe(4)
+    m.select(2)
+    expect(m.add()).toBe(5)
+    expect(m.ids()).toEqual([1, 2, 3, 4, 5])
+  })
+  it('a dragged tab lands at its new place; the active tab stays active', () => {
+    const m = createTabModel(4, 1) // 1 [2] 3 4
+    expect(m.move(1, 3)).toBe(true)
+    expect(m.ids()).toEqual([2, 3, 4, 1])
+    expect(m.move(4, 0)).toBe(true)
+    expect(m.ids()).toEqual([4, 2, 3, 1])
+    expect(m.move(3, 99)).toBe(true) // clamped to the end
+    expect(m.ids()).toEqual([4, 2, 1, 3])
+    expect(m.move(2, -5)).toBe(true) // clamped to the start
+    expect(m.ids()).toEqual([2, 4, 1, 3])
+    expect(m.active()).toBe(2)
+    expect(m.move(42, 0)).toBe(false)
+    expect(m.move(2, 1.5)).toBe(false)
+    expect(m.ids()).toEqual([2, 4, 1, 3])
   })
   it(`holds at most ${MAX_TABS} tabs`, () => {
     const m = createTabModel()

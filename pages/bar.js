@@ -94,9 +94,16 @@ function tabElement(t, only) {
     if (window.uctBar) window.uctBar.closeTab(t.id)
   })
   el.appendChild(x)
-  // Selected on press, as in a browser; the close button is its own control.
-  el.addEventListener('mousedown', (e) => {
-    if (e.button === 0 && !x.contains(e.target) && window.uctBar) window.uctBar.selectTab(t.id)
+  // Selected on press, as in a browser; the close button is its own control. A press that moves sideways drags it.
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || x.contains(e.target)) return
+    if (window.uctBar) window.uctBar.selectTab(t.id)
+    // Lit at once: the app's own state for this press waits until the press ends (a held tab is never rebuilt).
+    for (const other of strip.children) {
+      other.classList.toggle('on', other === el)
+      other.setAttribute('aria-selected', other === el ? 'true' : 'false')
+    }
+    startDrag(el, t.id, e)
   })
   el.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target === el && window.uctBar) window.uctBar.selectTab(t.id)
@@ -108,17 +115,119 @@ function tabElement(t, only) {
   return el
 }
 
+// ---- dragging a tab to a new place (owner 12-14), as in Chrome ----
+// The tab follows the pointer along the strip (never past its ends); the others slide aside by its width to
+// show where it will land. On release the strip is put in its new order at once and the app is told the new
+// place (moveTab); the app's next state has the same order, so nothing jumps. A state that arrives while a tab
+// is held waits until it is dropped, so the held tab is never rebuilt under the pointer.
+const DRAG_SLOP = 5
+let drag = null
+let heldState = null
+
+function startDrag(el, id, e) {
+  const tabsNow = [...strip.children]
+  if (tabsNow.length < 2) return
+  drag = { el, id, pointerId: e.pointerId, x0: e.clientX, from: tabsNow.indexOf(el), to: tabsNow.indexOf(el), on: false }
+  try {
+    el.setPointerCapture(e.pointerId)
+  } catch {
+    /* the pointer is already gone */
+  }
+}
+
+function dragTo(clientX) {
+  const d = drag
+  const tabsNow = [...strip.children]
+  // Layout positions (offsetLeft/offsetWidth ignore the transforms a drag sets).
+  const lefts = tabsNow.map((x) => x.offsetLeft)
+  const me = tabsNow.indexOf(d.el)
+  const w = d.el.offsetWidth
+  const gap = Math.max(0, lefts[1] - (lefts[0] + tabsNow[0].offsetWidth))
+  const minDx = lefts[0] - lefts[me]
+  const lastI = tabsNow.length - 1
+  const maxDx = lefts[lastI] + tabsNow[lastI].offsetWidth - (lefts[me] + w)
+  const dx = Math.max(minDx, Math.min(maxDx, clientX - d.x0))
+  d.el.style.transform = `translateX(${dx}px)`
+  // Its center decides the place: past half of a neighbor, that neighbor slides over.
+  const center = lefts[me] + dx + w / 2
+  let to = 0
+  tabsNow.forEach((x, i) => {
+    if (i === me) return
+    if (lefts[i] + x.offsetWidth / 2 < center) to++
+  })
+  d.to = to
+  tabsNow.forEach((x, i) => {
+    if (i === me) return
+    let shift = 0
+    if (me < to && i > me && i <= to) shift = -(w + gap)
+    else if (me > to && i >= to && i < me) shift = w + gap
+    x.style.transform = shift ? `translateX(${shift}px)` : ''
+  })
+}
+
+function endDrag(commit) {
+  const d = drag
+  drag = null
+  if (!d) return
+  strip.classList.remove('dragging')
+  d.el.classList.remove('lifted')
+  for (const x of strip.children) x.style.transform = ''
+  if (commit && d.on && d.to !== d.from) {
+    // Put the strip in its new order now; the app confirms with its next state.
+    const others = [...strip.children].filter((x) => x !== d.el)
+    strip.insertBefore(d.el, others[d.to] ?? null)
+    if (window.uctBar) window.uctBar.moveTab(d.id, d.to)
+  }
+  if (heldState) {
+    const s = heldState
+    heldState = null
+    window.__uctBar(s)
+  }
+}
+
+strip.addEventListener('pointermove', (e) => {
+  const d = drag
+  if (!d || e.pointerId !== d.pointerId) return
+  if (!d.on) {
+    if (Math.abs(e.clientX - d.x0) < DRAG_SLOP) return
+    d.on = true
+    strip.classList.add('dragging')
+    d.el.classList.add('lifted')
+  }
+  dragTo(e.clientX)
+})
+strip.addEventListener('pointerup', (e) => {
+  if (drag && e.pointerId === drag.pointerId) endDrag(true)
+})
+strip.addEventListener('pointercancel', () => endDrag(false))
+strip.addEventListener('lostpointercapture', () => {
+  if (drag) endDrag(true)
+})
+// Escape while dragging puts the tab back where it was.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && drag) endDrag(false)
+})
+window.addEventListener('blur', () => endDrag(false))
+
 // Called by the app with a fixed-shape object (chrome.ts barState). Values are set as style properties and
 // text, never as markup.
 window.__uctBar = (state) => {
   if (!state || typeof state !== 'object') return
+  if (drag) {
+    heldState = state
+    return
+  }
   const root = document.documentElement.style
   root.setProperty('--bg', String(state.bg))
   root.setProperty('--bar', String(state.bar))
   root.setProperty('--fg', String(state.fg))
   if (state.rail) root.setProperty('--rail', String(state.rail))
   else root.removeProperty('--rail')
-  root.setProperty('--rail-w', (Number.isFinite(state.railWidth) ? state.railWidth : 60) + 'px')
+  // The rail's edge on a whole screen pixel, where the page's own layout puts it (rounded), and a one-pixel line.
+  const dpr = window.devicePixelRatio || 1
+  const railW = Number.isFinite(state.railWidth) ? state.railWidth : 60
+  root.setProperty('--rail-w', Math.round(railW * dpr) / dpr + 'px')
+  root.setProperty('--hair', 1 / dpr + 'px')
   if (state.line) root.setProperty('--line', String(state.line))
   else root.removeProperty('--line')
   back.disabled = state.canGoBack !== true
