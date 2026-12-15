@@ -100,8 +100,31 @@ async function publish() {
   say(`built ${want.path}, ${want.size} bytes, SHA-256 ${sha256}`)
   if (dry) return say('dry run: stopping before upload')
 
-  gh(['release', 'create', tag, exe, blockmap, latestPath, '-R', REPO, '--title', `UCT Intelligence ${version}`,
+  // A DRAFT first (members' apps never see a draft), then each file on its own with retries, the feed file
+  // latest.yml LAST, then published in one step. One `gh release create` with all three files timed out
+  // twice on 2026-12-14 (HTTP 408 "Upload body timed out due to inactivity" on the 122 MB installer) and
+  // had to start over, build included. A failure after the retries deletes the draft: nothing half-made stays.
+  gh(['release', 'create', tag, '-R', REPO, '--draft', '--title', `UCT Intelligence ${version}`,
     '--notes', `Delivered by the in-app updater. Rollout ${stage}%. SHA-256 ${sha256}`])
+  try {
+    for (const f of [exe, blockmap, latestPath]) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          say(`uploading ${f} (attempt ${attempt})`)
+          gh(['release', 'upload', tag, f, '-R', REPO, '--clobber'])
+          break
+        } catch (e) {
+          if (attempt >= 4) throw e
+          say(`upload failed: ${String(e.stderr || e.message).trim().split('\n')[0]}; retrying in ${attempt * 15} s`)
+          await new Promise((r) => setTimeout(r, attempt * 15000))
+        }
+      }
+    }
+    gh(['release', 'edit', tag, '-R', REPO, '--draft=false', '--latest'])
+  } catch (e) {
+    try { gh(['release', 'delete', tag, '-R', REPO, '--yes', '--cleanup-tag']) } catch { /* nothing to clean */ }
+    die(`upload failed after retries, the draft was deleted: ${String(e.stderr || e.message).trim().split('\n')[0]}`)
+  }
   await readBack(`${FEED}/download/${tag}/latest.yml`, want)
   if (stage > 0) await readBack(`${FEED}/latest/download/latest.yml`, want)
   const size = await headSize(`${FEED}/download/${tag}/${want.path}`)
