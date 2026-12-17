@@ -22,6 +22,7 @@ import {
 import { colorrefToCss, parseCssColor } from './titlebar-color'
 import { currentCaptionColors, onThemeChange } from './titlebar'
 import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
+import { zoomAction } from './zoom'
 import { createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
@@ -138,7 +139,9 @@ const READ_TOP = `(() => {
     return document.body ? opaque(getComputedStyle(document.body).backgroundColor) : ''
   }
   const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), ${TOP_Y}))
-  let rail = null, line = null, w = null, open = false
+  // Sizes go out in whole SCREEN pixels, as this page draws them at its own zoom.
+  const dpr = devicePixelRatio
+  let rail = null, line = null, w = null, lw = null, open = false
   for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
     const r = el.getBoundingClientRect()
     if (r.left > 1 || r.right > 260) break
@@ -146,9 +149,10 @@ const READ_TOP = `(() => {
     if (r.right > 62 && getComputedStyle(el).position === 'fixed') { open = true; break }
     if (Math.abs(r.right - 60) <= 2) {
       rail = paint(el)
-      w = r.right
+      w = Math.round(r.right * dpr)
       const cs = getComputedStyle(el)
       if (parseFloat(cs.borderRightWidth) > 0) {
+        lw = Math.max(1, Math.round(parseFloat(cs.borderRightWidth) * dpr))
         // Paint the line over the rail on a 1 px canvas and read the pixel back: exact for every color syntax
         // the site's themes use (color-mix() computes to color(srgb ...), which reading digits got wrong).
         try {
@@ -165,9 +169,11 @@ const READ_TOP = `(() => {
       break
     }
   }
-  return JSON.stringify({ top, rail, line, w, open })
+  return JSON.stringify({ top, rail, line, w, lw, dpr, open })
 })()`
 const TOP_POLL_MS = 1500
+/** After a zoom key the page re-lays out within a frame or two: read it then, not at the next poll. */
+const ZOOM_READS_MS = [0, 30, 90, 250]
 
 const toHex = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
 
@@ -337,6 +343,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     })
     site.on('before-input-event', (event, input) => {
       if (onShortcut(input)) event.preventDefault()
+      else if (zoomAction(input)) for (const ms of ZOOM_READS_MS) setTimeout(() => void readTop(), ms)
     })
     // A crashed or closed tab view must never linger in the list.
     site.once('destroyed', () => {
@@ -447,6 +454,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   let railBg: string | null = null
   let railLine: string | null = null
   let railWidth: number | null = null
+  let lineWidth: number | null = null
   const asHex = (value: unknown): string | null => {
     const rgb = parseCssColor(value)
     return rgb ? `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}` : null
@@ -455,23 +463,25 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
-    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown; open?: unknown } = {}
+    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown; lw?: unknown; dpr?: unknown; open?: unknown } = {}
     try {
       const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
       if (parsed && typeof parsed === 'object') read = parsed as typeof read
     } catch {
       /* nothing usable: the defaults */
     }
-    // The rail's width as the bar sees it: its CSS width times the page's zoom (a member's Ctrl+minus shrinks the
-    // rail; the corner over it must shrink with it, or their edges miss each other).
-    const zoom = site.getZoomFactor() / (bar.isDestroyed() ? 1 : bar.getZoomFactor() || 1)
-    const w = typeof read.w === 'number' ? Math.round(read.w * zoom * 10) / 10 : null
+    // The rail's width and line as the bar sees them: the page reports whole screen pixels at its own zoom, and one
+    // bar px is (page dpr / page zoom * bar zoom) of those. Never rounded here: 0.05 px off is a screen pixel off.
+    if (site.isDestroyed()) return
+    const perPx = typeof read.dpr === 'number' && read.dpr > 0 ? (read.dpr / site.getZoomFactor()) * (bar.isDestroyed() ? 1 : bar.getZoomFactor() || 1) : 1
+    const w = typeof read.w === 'number' ? read.w / perPx : null
+    const lw = typeof read.lw === 'number' ? read.lw / perPx : null
     // While the rail is popped open its edge is not under the corner: keep the corner as it was at rest (its color,
     // line and width), so hovering the rail changes nothing up here.
     const open = read.open === true
-    const next = [asHex(read.top), open ? railBg : asHex(read.rail), open ? railLine : asHex(read.line), open ? railWidth : w] as const
-    if (next[0] === tabBg && next[1] === railBg && next[2] === railLine && next[3] === railWidth) return
-    ;[tabBg, railBg, railLine, railWidth] = next
+    const next = [asHex(read.top), open ? railBg : asHex(read.rail), open ? railLine : asHex(read.line), open ? railWidth : w, open ? lineWidth : lw] as const
+    if (next[0] === tabBg && next[1] === railBg && next[2] === railLine && next[3] === railWidth && next[4] === lineWidth) return
+    ;[tabBg, railBg, railLine, railWidth, lineWidth] = next
     pushBar()
   }
   const topTimer = setInterval(() => void readTop(), TOP_POLL_MS)
@@ -493,6 +503,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       railBg,
       railLine,
       railWidth,
+      lineWidth,
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined
@@ -515,7 +526,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   }
   // 'did-finish-load' can still report isLoading(), which pushBar skips: push again once loading has stopped,
   // or a reloaded bar page stays empty until some later change.
-  bar.on('did-finish-load', pushBar)
+  bar.on('did-finish-load', () => {
+    if (bar.getZoomLevel() !== 0) bar.setZoomLevel(0) // a zoom saved by an older version
+    pushBar()
+  })
   bar.on('did-stop-loading', pushBar)
   bar.on('page-title-updated', (event) => forceTitle(event, win))
   const offTheme = onThemeChange((colors) => {

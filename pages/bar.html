@@ -19,8 +19,10 @@
   /* The edge line is exactly one SCREEN pixel (--hair = 1px / devicePixelRatio) and the corner ends on a whole
      screen pixel (bar.js snaps --rail-w), as the rail's own border does. A 1 CSS px line at a fractional edge (125%
      Windows scale, a zoomed page) smeared over two screen pixels: lighter, and a pixel off the rail's line (owner 12-14). */
-  .nav { flex: 0 0 var(--rail-w, 60px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset calc(-1 * var(--hair, 1px)) 0 0 var(--line, transparent); }
-  .nav button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
+  /* min-width 0 and shrinking buttons: zoomed out, the rail is narrower than the two arrows (54 px), and the
+     corner stopped there while the rail went on to 35 px, so the lines parted (owner 12-17). */
+  .nav { flex: 0 0 var(--rail-w, 60px); min-width: 0; overflow: hidden; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0; background: var(--rail, transparent); box-shadow: inset calc(-1 * var(--hair, 1px)) 0 0 var(--line, transparent); }
+  .nav button { flex: 0 1 26px; min-width: 0; height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; padding: 0; cursor: pointer; color: color-mix(in srgb, var(--fg) 88%, transparent); }
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .nav button:disabled { color: color-mix(in srgb, var(--fg) 25%, transparent); cursor: default; }
 
