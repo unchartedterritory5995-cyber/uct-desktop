@@ -31,6 +31,13 @@ export function classifyNewWindow(url: string, appOrigin: string, openerUrl: str
   return isApp(target, appOrigin) ? 'app-child' : 'external'
 }
 
+/** Chromium's word for how a link was opened, as a tab: a plain new-tab link, or Ctrl+click / middle-click (which stays
+ * behind). Null for a real window: a sized popup (the website's pop-outs) or Shift+click. */
+export function tabPlace(disposition: string): 'front' | 'behind' | null {
+  if (disposition === 'foreground-tab') return 'front'
+  return disposition === 'background-tab' ? 'behind' : null
+}
+
 export function classifyNavigation(url: string, appOrigin: string): NavigationClass {
   const target = parse(url)
   if (!target || !isHttp(target)) return 'deny'

@@ -4,7 +4,7 @@ import type { Placement } from '../windows/placement'
 import { forceTitle, WINDOW_TITLE } from '../windows/chrome'
 import { APP_SHELL_ORIGIN } from '../app-shell'
 import { installZoomKeys } from '../windows/zoom'
-import { classifyNavigation, classifyNewWindow } from './classify'
+import { classifyNavigation, classifyNewWindow, tabPlace } from './classify'
 import { safeDownloadName } from './downloads'
 import { classifyExternalFlow, EXTERNAL_FLOW_NOTICE } from './external-flow'
 import { MICROPHONE_DIALOG_DETAIL, MICROPHONE_DIALOG_MESSAGE, type MicrophoneGate } from './microphone'
@@ -22,7 +22,10 @@ function openExternalOrFlow(url: string, appOrigin: string): void {
   openExternally(flow.openUrl)
 }
 
-function guardContents(contents: WebContents, appOrigin: string, placement?: Placement): void {
+/** Opens a website page as a tab. False (not from a tab, not a page, no room): it gets a window, as before. */
+export type OpenTab = (opener: WebContents, url: string, front: boolean) => boolean
+
+function guardContents(contents: WebContents, appOrigin: string, placement?: Placement, openTab?: OpenTab): void {
   const onNavigate = (event: { preventDefault(): void }, url: string): void => {
     const verdict = classifyNavigation(url, appOrigin)
     if (verdict === 'stay') return
@@ -42,7 +45,7 @@ function guardContents(contents: WebContents, appOrigin: string, placement?: Pla
     placement?.onCreated(child, details.frameName)
   })
 
-  contents.setWindowOpenHandler(({ url, frameName, features }) => {
+  contents.setWindowOpenHandler(({ url, frameName, features, disposition }) => {
     // The origin, not getURL(): a popped-out portal is about:blank but carries the app's origin.
     const opener = contents.mainFrame.origin
     const verdict = classifyNewWindow(url, appOrigin, opener)
@@ -53,6 +56,8 @@ function guardContents(contents: WebContents, appOrigin: string, placement?: Pla
       return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, title: WINDOW_TITLE, ...placed } }
     }
     if (verdict === 'app-child') {
+      const place = tabPlace(disposition)
+      if (place && openTab?.(contents, url, place === 'front')) return { action: 'deny' }
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -104,6 +109,7 @@ export function installPolicy(
   placement?: Placement,
   isTitleBar: (contents: WebContents) => boolean = () => false,
   microphone?: MicrophoneGate,
+  openTab?: OpenTab,
 ): void {
   session.on('will-download', (_event, item) => guardDownload(item))
   session.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -150,7 +156,7 @@ export function installPolicy(
     )
   })
   app.on('web-contents-created', (_event, contents) => {
-    guardContents(contents, appOrigin, placement)
+    guardContents(contents, appOrigin, placement, openTab)
     // Zoom is kept per origin, and the New tab and error pages share the title bar's: zooming one enlarged the tabs.
     installZoomKeys(contents, () => !isTitleBar(contents) && !contents.getURL().startsWith(`${APP_SHELL_ORIGIN}/`))
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { tabMenuItems } from '../src/main/windows/tab-menu-items'
-import { cleanTabName, createTabModel, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
+import { cleanTabName, createClosedTabs, createTabModel, MAX_CLOSED, pagePath, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
 
 const O = 'https://uctintelligence.com'
 
@@ -139,8 +139,34 @@ describe('tab names', () => {
 describe('the tab menu', () => {
   const on = (s: Parameters<typeof tabMenuItems>[0]) => tabMenuItems(s).flatMap((i) => (i?.enabled ? [i.label] : []))
   it('offers renaming first, and only what can be done', () => {
-    expect(on({ renamed: false, count: 3, index: 1, canAdd: true, canReload: true })).toEqual(['Rename tab', 'Duplicate tab', 'Reload tab', 'Close tab', 'Close other tabs', 'Close tabs to the right'])
-    expect(on({ renamed: true, count: 1, index: 0, canAdd: false, canReload: false })).toEqual(['Rename tab', 'Use original name'])
-    expect(on({ renamed: false, count: 3, index: 2, canAdd: true, canReload: true })).not.toContain('Close tabs to the right')
+    expect(on({ renamed: false, count: 3, index: 1, canAdd: true, canReload: true, canReopen: true })).toEqual(['Rename tab', 'Duplicate tab', 'Reload tab', 'Close tab', 'Close other tabs', 'Close tabs to the right', 'Reopen closed tab'])
+    expect(on({ renamed: true, count: 1, index: 0, canAdd: false, canReload: false, canReopen: false })).toEqual(['Rename tab', 'Use original name'])
+    expect(on({ renamed: false, count: 3, index: 2, canAdd: true, canReload: true, canReopen: false })).not.toContain('Close tabs to the right')
+  })
+})
+
+describe('closed tabs and links', () => {
+  it('come back last closed first, and only the last few are kept', () => {
+    const c = createClosedTabs()
+    expect(c.pop()).toBeNull()
+    for (let i = 0; i < MAX_CLOSED + 2; i++) c.push({ path: `/p${i}`, name: null, index: i })
+    expect(c.count()).toBe(MAX_CLOSED)
+    expect(c.pop()!.path).toBe(`/p${MAX_CLOSED + 1}`)
+    c.clear()
+    expect(c.pop()).toBeNull()
+  })
+  it('a link opened behind leaves the tab on screen alone', () => {
+    const m = createTabModel(2, 0)
+    const was = m.active()
+    const id = m.addBehind()
+    expect(m.active()).toBe(was)
+    expect(m.ids().at(-1)).toBe(id)
+    while (m.canAdd()) m.add()
+    expect(m.addBehind()).toBeNull()
+  })
+  it('only a website page opens as a tab, never a file or another site', () => {
+    expect(pagePath(`${O}/calendar?week=2026-12-14`, O)).toBe('/calendar?week=2026-12-14')
+    expect(pagePath(`${O}/`, O)).toBe('/')
+    for (const no of [`${O}/api/calendar/x.png?week=1`, `${O}/api`, `${O}/a/report.pdf`, 'https://news.example/a', 'x', `blob:${O}/a`, 'https://u:p@uctintelligence.com/charts']) expect(pagePath(no, O)).toBeNull()
   })
 })

@@ -83,7 +83,7 @@ describe('the title bar bridge', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildBarBridge(ipc, O)).toBeNull()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'moveTab', 'tabMenu', 'renameTab'])
+    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'moveTab', 'tabMenu', 'renameStart', 'renameTab'])
     expect(b.back.length).toBe(0)
     b.back()
     b.forward()
@@ -116,6 +116,7 @@ describe('the title bar bridge', () => {
     for (const bad of ['1', 0, -2, 1.5, null]) {
       b.tabMenu(bad as never, 10)
       b.renameTab(bad as never, 'x')
+      b.renameStart(bad as never)
     }
     for (const bad of [null, 7, { name: 'x' }, undefined]) b.renameTab(2, bad as never)
     expect(sent).toEqual([])

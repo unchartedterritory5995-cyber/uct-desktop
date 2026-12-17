@@ -28,7 +28,7 @@ import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
 import { zoomAction } from './zoom'
 import { createTabMenuView } from './tab-menu'
 import { tabMenuItems } from './tab-menu-items'
-import { cleanTabName, createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
+import { cleanTabName, createClosedTabs, createTabModel, iconFor, NEW_TAB_PAGES, pagePath, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
 
@@ -68,6 +68,8 @@ export interface MainWindow {
   closer: ReturnType<typeof createSiteCloser>
   /** The error page in the active tab. */
   showError(kind: ErrorKind): Promise<void>
+  /** A link in one of our tabs that asks for a new tab. False when it cannot be one: the caller opens a window. */
+  openLink(opener: { id: number }, url: string, front: boolean): boolean
   /** Reset app data: every tab but the active one closes. */
   closeOtherTabs(): void
 }
@@ -106,6 +108,8 @@ interface Tab {
   path: string | null
   /** The member's own name for this tab; it stays while the tab moves between pages. */
   name?: string | null
+  /** Its page when its X was pressed: what "Reopen closed tab" brings back. */
+  closingPath?: string | null
   view?: WebContentsView
   site?: WebContents
   guard?: LoadGuard
@@ -234,6 +238,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const tabs = new Map<number, Tab>()
   model.ids().forEach((id, i) => tabs.set(id, { id, path: restore ? restore.paths[i] : (options.startPath ?? '/'), name: restore?.names?.[i] ?? null }))
   const tabListeners: ((tab: TabHandle) => void)[] = []
+  const closedTabs = createClosedTabs()
   const closingTabs = new Set<number>() // contents ids being closed by their tab's X
   let firstTab = true
   let quitting = false // the window is closing: tab views going away are not tabs being closed
@@ -417,6 +422,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   function dropTab(id: number): void {
     const t = tabs.get(id)
     if (!t) return
+    const index = model.ids().indexOf(id)
+    if (t.closingPath && model.count() > 1) closedTabs.push({ path: t.closingPath, name: t.name ?? null, index })
     if (!model.close(id)) {
       // It was the last tab (its renderer died and took the view): start a fresh one in its place.
       tabs.delete(id)
@@ -430,6 +437,34 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     t.guard?.dispose()
     if (t.view && !win.isDestroyed() && win.contentView.children.includes(t.view)) win.contentView.removeChildView(t.view)
     show()
+  }
+
+  /** Ctrl+Shift+T: the last closed tab, its name and its place. */
+  function reopenTab(): void {
+    if (!model.canAdd()) return
+    const was = closedTabs.pop()
+    const id = was && model.add()
+    if (!was || id == null) return
+    tabs.set(id, { id, path: was.path, name: was.name })
+    model.move(id, was.index)
+    show()
+  }
+
+  function openLink(opener: { id: number }, url: string, front: boolean): boolean {
+    const path = pagePath(url, ORIGIN)
+    if (path == null || win.isDestroyed() || quitting || ![...tabs.values()].some((t) => t.site?.id === opener.id)) return false
+    const id = front ? model.add() : model.addBehind()
+    if (id == null) return false
+    const t: Tab = { id, path }
+    tabs.set(id, t)
+    if (front) show()
+    else {
+      realize(t) // it loads now, off screen, so it is ready when the member gets to it
+      t.site?.setBackgroundThrottling(true)
+      pushBar()
+      remember()
+    }
+    return true
   }
 
   /** The same page in a new tab, right after this one. */
@@ -459,22 +494,25 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     remember()
   }
 
+  /** The name is typed in the tab itself. */
+  function startRename(id: number): void {
+    if (!tabs.has(id) || bar.isDestroyed()) return
+    bar.focus()
+    void bar.executeJavaScript(`window.__uctBarRename && window.__uctBarRename(${id})`).catch(() => undefined)
+  }
+
   function openTabMenu(id: number, x: number): void {
     const t = tabs.get(id)
     const ids = model.ids()
     const index = ids.indexOf(id)
     if (!t || index < 0 || win.isDestroyed()) return
     const site = t.site && !t.site.isDestroyed() ? t.site : null
-    const items = tabMenuItems({ renamed: !!t.name, count: ids.length, index, canAdd: model.canAdd(), canReload: !!site && site.getURL().startsWith(`${ORIGIN}/`) })
+    const items = tabMenuItems({ renamed: !!t.name, count: ids.length, index, canAdd: model.canAdd(), canReopen: model.canAdd() && closedTabs.count() > 0, canReload: !!site && site.getURL().startsWith(`${ORIGIN}/`) })
     tabMenu.open(x, items, (action) => {
       if (win.isDestroyed()) return
-      if (action === 'rename' && tabs.has(id) && !bar.isDestroyed()) {
-        // The name is typed in the tab itself.
-        bar.focus()
-        void bar.executeJavaScript(`window.__uctBarRename && window.__uctBarRename(${id})`).catch(() => undefined)
-        return
-      }
+      if (action === 'rename') return startRename(id)
       focusSite()
+      if (action === 'reopen') return reopenTab()
       if (!tabs.has(id)) return
       if (action === 'original') rename(id, null)
       else if (action === 'duplicate') duplicateTab(id)
@@ -490,6 +528,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     if (model.count() <= 1) return
     const t = tabs.get(id)
     if (!t) return
+    // A page we can load again; on the error page, the page it was trying for; an empty New tab is not worth keeping.
+    t.closingPath = (t.site && !t.site.isDestroyed() && pagePath(t.site.getURL(), ORIGIN)) || t.path
     if (!t.site || t.site.isDestroyed()) return dropTab(id)
     closingTabs.add(t.site.id)
     t.site.close({ waitForBeforeUnload: true })
@@ -505,6 +545,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     const ctrl = input.control && !input.meta
     const key = input.key
     if (ctrl && !input.alt && !input.shift && (key === 't' || key === 'T')) return newTab(), true
+    if (ctrl && !input.alt && input.shift && (key === 't' || key === 'T')) return reopenTab(), true
     if (ctrl && !input.alt && !input.shift && (key === 'w' || key === 'W' || key === 'F4')) return closeTab(model.active()), true
     if (ctrl && !input.alt && key === 'Tab') return model.cycle(input.shift ? -1 : 1), show(), true
     if (ctrl && !input.alt && !input.shift && key === 'PageDown') return model.cycle(1), show(), true
@@ -668,6 +709,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const onRename = makeRenameHandler(barId, (id, name) => rename(id, cleanTabName(name)))
   ipcMain.on(CHANNELS.barTabMenu, onTabMenu)
   ipcMain.on(CHANNELS.barRenameTab, onRename)
+  const onRenameStart = makeBarHandler(barId, (id) => startRename(id!), true)
+  ipcMain.on(CHANNELS.barRenameStart, onRenameStart)
 
   // The new-tab page picks a page by key; only from newtab.html's top frame, inside one of our tabs.
   const onNewTabOpen = (event: Electron.IpcMainEvent, key: unknown): void => {
@@ -700,7 +743,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
         cancelId: 1,
       }) === 0
     if (leave) event.preventDefault() // preventDefault lets the unload go ahead
-    else closingTabs.delete(site.id)
+    else {
+      closingTabs.delete(site.id)
+      for (const t of tabs.values()) if (t.site === site) t.closingPath = null
+    }
   }
   tabListeners.push(({ site }) => site.on('will-prevent-unload', (e) => askLeave(site, e)))
 
@@ -787,6 +833,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     ipcMain.removeListener(CHANNELS.menuPick, onMenuPick)
     tabMenu.dispose()
     ipcMain.removeListener(CHANNELS.barRenameTab, onRename)
+    ipcMain.removeListener(CHANNELS.barRenameStart, onRenameStart)
     ipcMain.removeListener(CHANNELS.newTabOpen, onNewTabOpen)
     for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.close() // never leak a view past its window
   })
@@ -812,7 +859,9 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     },
     closer,
     showError: (kind) => showErrorIn(activeTab(), kind),
+    openLink,
     closeOtherTabs() {
+      closedTabs.clear()
       for (const id of model.ids()) {
         if (id === model.active()) continue
         const t = tabs.get(id)!

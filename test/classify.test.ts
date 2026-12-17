@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyNavigation, classifyNewWindow } from '../src/main/policy/classify'
+import { classifyNavigation, classifyNewWindow, tabPlace } from '../src/main/policy/classify'
 
 const O = 'https://uctintelligence.com'
 
@@ -17,6 +17,12 @@ describe('classifyNewWindow', () => {
   it('allows app children only from the app', () => {
     expect(classifyNewWindow(`${O}/terminal?popout=x`, O, `${O}/terminal`)).toBe('app-child')
     expect(classifyNewWindow(`${O}/terminal?popout=x`, O, 'https://news.example/')).toBe('deny')
+  })
+
+  it('a new-tab link is a tab, a sized popup or Shift+click is a window', () => {
+    expect(tabPlace('foreground-tab')).toBe('front')
+    expect(tabPlace('background-tab')).toBe('behind')
+    for (const d of ['new-window', 'default', 'other', '']) expect(tabPlace(d)).toBeNull()
   })
 
   it('sends other web pages to the browser', () => {

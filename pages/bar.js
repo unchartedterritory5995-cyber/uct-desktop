@@ -192,12 +192,28 @@ function endDrag(commit) {
   }
 }
 
+// Double-click renames (owner 12-17). The browser's own click count, not 'dblclick': the first press can rebuild the
+// strip, and then the two clicks land on different elements. Both presses must be on the same tab's body, so closing
+// tabs quickly with the X never starts a rename.
+let presses = [null, null]
+strip.addEventListener('pointerdown', (e) => {
+  const el = e.button === 0 && !e.target.closest('.x, input') ? e.target.closest('.tab') : null
+  presses = [presses[1], el && el.dataset.id]
+}, true)
+strip.addEventListener('mouseup', (e) => {
+  if (e.button !== 0 || e.detail !== 2 || !presses[1] || presses[0] !== presses[1]) return
+  const id = Number(presses[1]) // the pressed tab: this release may no longer be over an element of the strip
+  presses = [null, null]
+  if (window.uctBar) window.uctBar.renameStart(id)
+})
+
 strip.addEventListener('pointermove', (e) => {
   const d = drag
   if (!d || e.pointerId !== d.pointerId) return
   if (!d.on) {
     if (Math.abs(e.clientX - d.x0) < DRAG_SLOP) return
     d.on = true
+    presses = [null, null] // a drag, not a click
     strip.classList.add('dragging')
     d.el.classList.add('lifted')
   }
