@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, shell, type DownloadItem, type Session, typ
 import { join } from 'node:path'
 import type { Placement } from '../windows/placement'
 import { forceTitle, WINDOW_TITLE } from '../windows/chrome'
+import { APP_SHELL_ORIGIN } from '../app-shell'
 import { installZoomKeys } from '../windows/zoom'
 import { classifyNavigation, classifyNewWindow } from './classify'
 import { safeDownloadName } from './downloads'
@@ -150,6 +151,7 @@ export function installPolicy(
   })
   app.on('web-contents-created', (_event, contents) => {
     guardContents(contents, appOrigin, placement)
-    installZoomKeys(contents, () => !isTitleBar(contents))
+    // Zoom is kept per origin, and the New tab and error pages share the title bar's: zooming one enlarged the tabs.
+    installZoomKeys(contents, () => !isTitleBar(contents) && !contents.getURL().startsWith(`${APP_SHELL_ORIGIN}/`))
   })
 }

@@ -43,6 +43,8 @@ export interface BarState {
   /** The rail's width in the bar's px (its CSS width times the page zoom), so the corner ends where the rail does. */
   railWidth: number
   line: string | null
+  /** The edge line's thickness in the bar's px; null: one screen pixel. */
+  lineWidth: number | null
   tabs: BarTab[]
   canAdd: boolean
 }
@@ -74,7 +76,7 @@ function barTab(t: unknown): BarTab | null {
 }
 
 /** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
-export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null; railWidth?: number | null }): BarState {
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null; railWidth?: number | null; lineWidth?: number | null }): BarState {
   const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
   const bar = barColor(input.bg, input.fg)
   return {
@@ -87,6 +89,7 @@ export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg
     rail: typeof input.railBg === 'string' && HEX.test(input.railBg) ? input.railBg : null,
     railWidth: typeof input.railWidth === 'number' && Number.isFinite(input.railWidth) && input.railWidth >= 24 && input.railWidth <= 160 ? input.railWidth : RAIL_WIDTH,
     line: typeof input.railLine === 'string' && HEX.test(input.railLine) ? input.railLine : null,
+    lineWidth: typeof input.lineWidth === 'number' && input.lineWidth > 0 && input.lineWidth <= 8 ? input.lineWidth : null,
     tabs,
     canAdd: input.canAdd === true && tabs.length < MAX_TABS,
   }

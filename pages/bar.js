@@ -209,6 +209,19 @@ window.addEventListener('keydown', (e) => {
 })
 window.addEventListener('blur', () => endDrag(false))
 
+// The rail's edge on a whole screen pixel, where the page's own layout puts it, and its line as many whole screen
+// pixels thick as the page draws it (2 when zoomed far in). Again when the window moves to a display with another scale.
+let railNow = {}
+function snapRail() {
+  const dpr = window.devicePixelRatio || 1
+  const root = document.documentElement.style
+  const width = Number.isFinite(railNow.width) ? railNow.width : 60
+  const line = Number.isFinite(railNow.line) ? railNow.line : 1 / dpr
+  root.setProperty('--rail-w', Math.round(width * dpr) / dpr + 'px')
+  root.setProperty('--hair', Math.max(1, Math.round(line * dpr)) / dpr + 'px')
+}
+window.addEventListener('resize', snapRail)
+
 // Called by the app with a fixed-shape object (chrome.ts barState). Values are set as style properties and
 // text, never as markup.
 window.__uctBar = (state) => {
@@ -223,11 +236,8 @@ window.__uctBar = (state) => {
   root.setProperty('--fg', String(state.fg))
   if (state.rail) root.setProperty('--rail', String(state.rail))
   else root.removeProperty('--rail')
-  // The rail's edge on a whole screen pixel, where the page's own layout puts it (rounded), and a one-pixel line.
-  const dpr = window.devicePixelRatio || 1
-  const railW = Number.isFinite(state.railWidth) ? state.railWidth : 60
-  root.setProperty('--rail-w', Math.round(railW * dpr) / dpr + 'px')
-  root.setProperty('--hair', 1 / dpr + 'px')
+  railNow = { width: state.railWidth, line: state.lineWidth }
+  snapRail()
   if (state.line) root.setProperty('--line', String(state.line))
   else root.removeProperty('--line')
   back.disabled = state.canGoBack !== true
