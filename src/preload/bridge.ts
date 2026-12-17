@@ -52,6 +52,8 @@ export interface BarBridge {
   moveTab(id: number, index: number): void
   /** A tab right-clicked, `x` px from the window's left: the app shows its menu there. */
   tabMenu(id: number, x: number): void
+  /** A tab double-clicked: the app gives the bar the keyboard and starts its rename. */
+  renameStart(id: number): void
   /** The name typed for a tab; '' gives the page's own name back. */
   renameTab(id: number, name: string): void
 }
@@ -76,6 +78,9 @@ export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): Ba
     },
     tabMenu: (id, x) => {
       if (tabId(id) && Number.isFinite(x)) ipc.send(CHANNELS.barTabMenu, id, Math.round(x))
+    },
+    renameStart: (id) => {
+      if (tabId(id)) ipc.send(CHANNELS.barRenameStart, id)
     },
     renameTab: (id, name) => {
       if (tabId(id) && typeof name === 'string') ipc.send(CHANNELS.barRenameTab, id, name.slice(0, 200))

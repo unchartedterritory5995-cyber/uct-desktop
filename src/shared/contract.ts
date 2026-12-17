@@ -32,6 +32,8 @@ export const CHANNELS = {
   // A tab right-clicked (its id and where, in px from the window's left), and a tab renamed (its id and the typed name; '' gives the page's name back).
   barTabMenu: 'uct:bar-tab-menu',
   barRenameTab: 'uct:bar-rename-tab',
+  // A tab double-clicked (its id): rename it.
+  barRenameStart: 'uct:bar-rename-start',
   // The tab menu's page: the action picked, or '' when dismissed.
   menuPick: 'uct:menu-pick',
   newTabOpen: 'uct:new-tab-open',

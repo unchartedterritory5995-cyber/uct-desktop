@@ -95,6 +95,42 @@ export function tabLabel(title: string, url: string, origin: string): string {
   return label
 }
 
+/**
+ * The path of a website PAGE that may open as a tab, from a link's full address; null for anything else. Server files
+ * (/api/..., an image, a download) are not pages: a download would leave an empty tab behind.
+ */
+export function pagePath(url: string, origin: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  // A blob: address carries the site's origin too.
+  if (!/^https?:$/.test(u.protocol) || u.origin !== origin || u.username || u.password) return null
+  if (/^\/api(\/|$)/i.test(u.pathname) || /\.[a-z0-9]{2,5}$/i.test(u.pathname)) return null
+  return u.pathname + u.search + u.hash
+}
+
+/** A tab closed by the member, as Ctrl+Shift+T brings it back. Kept in memory only, never written down. */
+export interface ClosedTab {
+  path: string
+  name: string | null
+  index: number
+}
+export const MAX_CLOSED = 10
+
+/** The closed tabs, last closed first out. */
+export function createClosedTabs(): { push(t: ClosedTab): void; pop(): ClosedTab | null; count(): number; clear(): void } {
+  let list: ClosedTab[] = []
+  return {
+    push: (t) => void (list = [...list, t].slice(-MAX_CLOSED)),
+    pop: () => list.pop() ?? null,
+    count: () => list.length,
+    clear: () => void (list = []),
+  }
+}
+
 /** A name the member typed for a tab, as plain short text; null when nothing is left of it. */
 export function cleanTabName(name: unknown): string | null {
   if (typeof name !== 'string') return null
@@ -115,6 +151,8 @@ export interface TabModel {
   canAdd(): boolean
   /** A new tab at the far right, after every open tab (owner 12-14, as in Chrome); returns its id, or null when full. */
   add(): number | null
+  /** The same, but the tab on screen stays (a link opened in the background). */
+  addBehind(): number | null
   /** Drags `id` to position `index` (0-based, clamped). False for an unknown id or a bad index. The active tab stays active. */
   move(id: number, index: number): boolean
   /** Closes `id`. Refused (false) for the last tab or an unknown id. The neighbor on the left becomes active. */
@@ -142,6 +180,12 @@ export function createTabModel(count = 1, activeIndex = 0): TabModel {
       const id = next++
       order = [...order, id]
       current = id
+      return id
+    },
+    addBehind() {
+      if (order.length >= MAX_TABS) return null
+      const id = next++
+      order = [...order, id]
       return id
     },
     move(id, index) {

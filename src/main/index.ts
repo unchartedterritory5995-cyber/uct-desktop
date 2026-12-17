@@ -182,6 +182,7 @@ if (!app.requestSingleInstanceLock()) {
       createElectronPlacement(),
       (c) => c.id === barContentsId,
       microphoneGate,
+      (opener, url, front) => mainWin?.openLink(opener, url, front) ?? false,
     )
     registerBridgeHandlers(ipcMain, {
       origin: ORIGIN,
