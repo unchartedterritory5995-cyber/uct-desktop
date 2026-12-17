@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src app-shell://shell; script-src app-shell://shell">
+<title>Tab menu</title>
+<style>
+  /* UCT Signature, the website's own menu (its Layouts and Tools menus, .tbMenu in ChartsWorkspace.module.css): a
+     graphite panel, 13px rows with quiet grey icons, and gold only on the icon of the row you are on. Dark on every
+     theme, as the website's menus are. The page itself is see-through and covers the tab's page while the menu is up. */
+  @font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url(app-shell://shell/instrument-sans.woff2) format("woff2"); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+  #menu { position: absolute; top: 3px; box-sizing: border-box; width: 232px; padding: 6px; display: flex; flex-direction: column; gap: 1px; border: 1px solid #383b41; border-radius: 10px; background: #111214; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5); font: 500 13px "Instrument Sans", "Segoe UI", system-ui, sans-serif; outline: none; }
+  #menu[hidden] { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 32px; padding: 7px 10px; border-radius: 6px; color: #ededed; outline: none; white-space: nowrap; }
+  .row svg { flex: 0 0 18px; width: 18px; height: 15px; color: #a9a59b; }
+  .row span { flex: 1 1 auto; }
+  .row kbd { font: 500 11.5px "Instrument Sans", "Segoe UI", system-ui, sans-serif; color: #93939a; }
+  .row:focus { background: #1a1b1f; color: #f8f7f3; }
+  .row:focus svg { color: #dcbb5e; }
+  .row[aria-disabled="true"] { opacity: 0.45; }
+  hr { height: 1px; margin: 5px 4px; border: 0; background: #2a2c31; flex: 0 0 auto; }
+</style>
+</head>
+<body>
+<div id="menu" role="menu" tabindex="-1" hidden></div>
+<script src="app-shell://shell/menu.js"></script>
+</body>
+</html>

@@ -114,12 +114,14 @@ describe('the title bar bridge', () => {
     const { ipc, sent } = fakeIpc()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
     for (const bad of ['1', 0, -2, 1.5, null]) {
-      b.tabMenu(bad as never)
+      b.tabMenu(bad as never, 10)
       b.renameTab(bad as never, 'x')
     }
     for (const bad of [null, 7, { name: 'x' }, undefined]) b.renameTab(2, bad as never)
     expect(sent).toEqual([])
-    b.tabMenu(2)
+    for (const bad of [NaN, Infinity, '4', undefined]) b.tabMenu(2, bad as never)
+    expect(sent).toEqual([])
+    b.tabMenu(2, 10.4)
     b.renameTab(2, 'Watch')
     expect(sent).toEqual([CHANNELS.barTabMenu, CHANNELS.barRenameTab])
   })

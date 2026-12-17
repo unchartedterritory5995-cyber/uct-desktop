@@ -1,38 +1,91 @@
-// A tab's right-click menu (owner 12-17). Pure: main-window.ts pops it up natively, because the title bar page is
-// only as tall as the bar and could not draw a menu below itself.
-import type { MenuItemConstructorOptions } from 'electron'
+// A tab's right-click menu (owner 12-17), drawn by us in the house style (pages/menu.html). It is a see-through view
+// laid over the tab's page, below the bar: the bar page is only as tall as the bar, and a native menu looks like
+// Chrome's. Made once, a moment after launch, and kept: it has to open at once.
+import { WebContentsView, type BrowserWindow, type WebContents } from 'electron'
+import { join } from 'node:path'
+import { PARTITION } from '../config'
+import { APP_SHELL_ORIGIN } from '../app-shell'
+import type { TabMenuItem } from './tab-menu-items'
 
-export interface TabMenuState {
-  /** The member gave this tab a name of their own. */
-  renamed: boolean
-  count: number
-  /** 0-based place in the strip. */
-  index: number
-  canAdd: boolean
-  canReload: boolean
-}
-
-export interface TabMenuActions {
-  rename(): void
-  clearName(): void
-  duplicate(): void
-  reload(): void
+export interface TabMenuView {
+  /** Opens at `x` (window px). `done` hears the action, or '' when dismissed; never after another open or a close. */
+  open(x: number, items: (TabMenuItem | null)[], done: (action: string) => void): void
+  /** Takes it away without an answer. */
   close(): void
-  closeOthers(): void
-  closeRight(): void
+  isOpen(): boolean
+  /** Its page answered. */
+  answer(action: string): void
+  contentsId(): number
+  warm(): void
+  dispose(): void
 }
 
-export function tabMenuTemplate(s: TabMenuState, a: TabMenuActions): MenuItemConstructorOptions[] {
-  return [
-    { label: 'Rename tab', click: a.rename },
-    ...(s.renamed ? [{ label: 'Use original name', click: a.clearName }] : []),
-    { type: 'separator' },
-    { label: 'Duplicate tab', enabled: s.canAdd, click: a.duplicate },
-    { label: 'Reload tab', enabled: s.canReload, click: a.reload },
-    { type: 'separator' },
-    // Shown, not registered: main-window.ts already answers Ctrl+W.
-    { label: 'Close tab', enabled: s.count > 1, accelerator: 'Ctrl+W', registerAccelerator: false, click: a.close },
-    { label: 'Close other tabs', enabled: s.count > 1, click: a.closeOthers },
-    { label: 'Close tabs to the right', enabled: s.index < s.count - 1, click: a.closeRight },
-  ]
+export function createTabMenuView(win: BrowserWindow, barHeight: number, onCreated: (contents: WebContents) => void): TabMenuView {
+  let view: WebContentsView | null = null
+  let ready: Promise<void> = Promise.resolve()
+  let done: ((action: string) => void) | null = null
+
+  function ensure(): WebContentsView {
+    if (view && !view.webContents.isDestroyed()) return view
+    const v = new WebContentsView({
+      webPreferences: {
+        partition: PARTITION,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        preload: join(__dirname, '../preload/menu.js'),
+      },
+    })
+    view = v
+    v.setBackgroundColor('#00000000')
+    const wc = v.webContents
+    ready = wc.loadURL(`${APP_SHELL_ORIGIN}/menu.html`).catch(() => undefined)
+    wc.on('blur', close) // a click on the bar, another window, or the desktop
+    wc.on('render-process-gone', () => {
+      close()
+      if (view === v) view = null
+      if (!wc.isDestroyed()) wc.close()
+    })
+    onCreated(wc)
+    return v
+  }
+
+  function close(): void {
+    if (!done) return
+    done = null
+    if (!view || view.webContents.isDestroyed() || win.isDestroyed()) return
+    void view.webContents.executeJavaScript('window.__uctMenuHide && window.__uctMenuHide()').catch(() => undefined)
+    if (win.contentView.children.includes(view)) win.contentView.removeChildView(view)
+  }
+
+  return {
+    open(x, items, onDone) {
+      close()
+      const v = ensure()
+      done = onDone
+      void ready.then(() => {
+        if (done !== onDone || win.isDestroyed() || v.webContents.isDestroyed()) return
+        const [width, height] = win.getContentSize()
+        v.setBounds({ x: 0, y: barHeight, width, height: Math.max(0, height - barHeight) })
+        win.contentView.addChildView(v)
+        v.webContents.focus()
+        void v.webContents.executeJavaScript(`window.__uctMenu && window.__uctMenu(${JSON.stringify({ x, items })})`).catch(() => undefined)
+      })
+    },
+    close,
+    isOpen: () => done !== null,
+    answer(action) {
+      const d = done
+      close()
+      d?.(action)
+    },
+    contentsId: () => (view && !view.webContents.isDestroyed() ? view.webContents.id : -1),
+    warm: () => void ensure(),
+    dispose() {
+      done = null
+      if (view && !view.webContents.isDestroyed()) view.webContents.close()
+      view = null
+    },
+  }
 }
