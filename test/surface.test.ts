@@ -83,7 +83,7 @@ describe('the title bar bridge', () => {
     const { ipc, sent } = fakeIpc()
     expect(buildBarBridge(ipc, O)).toBeNull()
     const b = buildBarBridge(ipc, 'app-shell://shell')!
-    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'moveTab'])
+    expect(Object.keys(b)).toEqual(['back', 'forward', 'newTab', 'selectTab', 'closeTab', 'moveTab', 'tabMenu', 'renameTab'])
     expect(b.back.length).toBe(0)
     b.back()
     b.forward()
@@ -109,6 +109,19 @@ describe('the title bar bridge', () => {
     expect(sent).toEqual([])
     b.moveTab(2, 0)
     expect(sent).toEqual([CHANNELS.barMoveTab])
+  })
+  it('a right-click carries only the tab id, and a rename only an id and a string', () => {
+    const { ipc, sent } = fakeIpc()
+    const b = buildBarBridge(ipc, 'app-shell://shell')!
+    for (const bad of ['1', 0, -2, 1.5, null]) {
+      b.tabMenu(bad as never)
+      b.renameTab(bad as never, 'x')
+    }
+    for (const bad of [null, 7, { name: 'x' }, undefined]) b.renameTab(2, bad as never)
+    expect(sent).toEqual([])
+    b.tabMenu(2)
+    b.renameTab(2, 'Watch')
+    expect(sent).toEqual([CHANNELS.barTabMenu, CHANNELS.barRenameTab])
   })
 })
 

@@ -75,6 +75,7 @@ function tabElement(t, only) {
   el.setAttribute('aria-selected', t.active ? 'true' : 'false')
   el.tabIndex = 0
   el.title = t.label
+  el.dataset.id = String(t.id)
   el.style.setProperty('-webkit-app-region', 'no-drag')
   const ic = iconOf(t.icon, 15)
   ic.setAttribute('class', 'ic')
@@ -96,7 +97,7 @@ function tabElement(t, only) {
   el.appendChild(x)
   // Selected on press, as in a browser; the close button is its own control. A press that moves sideways drags it.
   el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || x.contains(e.target)) return
+    if (e.button !== 0 || x.contains(e.target) || e.target.tagName === 'INPUT') return
     if (window.uctBar) window.uctBar.selectTab(t.id)
     // Lit at once: the app's own state for this press waits until the press ends (a held tab is never rebuilt).
     for (const other of strip.children) {
@@ -107,6 +108,11 @@ function tabElement(t, only) {
   })
   el.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target === el && window.uctBar) window.uctBar.selectTab(t.id)
+  })
+  // Right-click: the app shows the tab's menu (rename, duplicate, close ...). Never over a name being typed.
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    if (e.target.tagName !== 'INPUT' && window.uctBar) window.uctBar.tabMenu(t.id)
   })
   // Middle-click closes, as in a browser.
   el.addEventListener('auxclick', (e) => {
@@ -212,6 +218,54 @@ window.addEventListener('keydown', (e) => {
 // ALWAYS blurs at the start of a drag: ending the drag on blur meant no tab could ever be dragged (0.1.16, owner
 // 12-17). A press that is really taken away ends through pointercancel / lostpointercapture above.
 
+// ---- renaming a tab in place (owner 12-17) ----
+// Called by the app after "Rename tab". Enter, or a click anywhere else, keeps the name; Escape puts it back; an empty
+// name gives the page's own name back. The strip is not rebuilt while a name is being typed (as with a drag).
+let naming = null
+
+window.__uctBarRename = (id) => {
+  const el = [...strip.children].find((x) => x.dataset.id === String(id))
+  const label = el && el.querySelector('.label')
+  if (!label || naming || drag) return
+  const input = document.createElement('input')
+  input.className = 'label'
+  input.type = 'text'
+  input.maxLength = 40
+  input.spellcheck = false
+  input.setAttribute('aria-label', 'Tab name')
+  input.value = label.textContent
+  naming = { id, was: label.textContent }
+  label.replaceWith(input)
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation()
+    if (e.key !== 'Enter' && e.key !== 'Escape') return
+    endNaming(input, e.key === 'Enter')
+    // Typing goes back to the page on screen, as after any press on a tab.
+    const on = strip.querySelector('.tab.on')
+    if (on && window.uctBar) window.uctBar.selectTab(Number(on.dataset.id))
+  })
+  input.addEventListener('blur', () => endNaming(input, true))
+  input.focus()
+  input.select()
+}
+
+function endNaming(input, keep) {
+  const n = naming
+  if (!n) return
+  naming = null
+  const name = input.value.trim()
+  const changed = keep && name !== n.was
+  // The new name shows at once; the app always answers a rename with a fresh state.
+  const label = document.createElement('span')
+  label.className = 'label'
+  label.textContent = changed && name ? name : n.was
+  input.replaceWith(label)
+  const s = heldState
+  heldState = null
+  if (changed && window.uctBar) window.uctBar.renameTab(n.id, name)
+  else if (s) window.__uctBar(s)
+}
+
 // The rail's edge on a whole screen pixel, where the page's own layout puts it, and its line as many whole screen
 // pixels thick as the page draws it (2 when zoomed far in). Again when the window moves to a display with another scale.
 let railNow = {}
@@ -229,7 +283,7 @@ window.addEventListener('resize', snapRail)
 // text, never as markup.
 window.__uctBar = (state) => {
   if (!state || typeof state !== 'object') return
-  if (drag) {
+  if (drag || naming) {
     heldState = state
     return
   }

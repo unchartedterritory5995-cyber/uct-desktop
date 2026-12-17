@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createTabModel, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
+import { tabMenuTemplate } from '../src/main/windows/tab-menu'
+import { cleanTabName, createTabModel, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
 
 const O = 'https://uctintelligence.com'
 
@@ -116,5 +117,32 @@ describe('remembered tabs', () => {
     expect(parseSavedTabs('not json', O)).toBeNull()
     expect(parseSavedTabs(JSON.stringify({ paths: [] }), O)).toBeNull()
     expect(parseSavedTabs(JSON.stringify({ paths: Array(20).fill('/charts'), active: 0 }), O)!.paths).toHaveLength(MAX_TABS)
+  })
+})
+
+describe('tab names', () => {
+  it('are short plain text, or nothing', () => {
+    expect(cleanTabName('  My \n watch\u202e list ')).toBe('My watch list')
+    expect(cleanTabName('x'.repeat(99))).toHaveLength(40)
+    for (const none of ['', '   ', '\u0007', null, 5, { a: 1 }]) expect(cleanTabName(none)).toBeNull()
+  })
+  it('are remembered beside their tabs, and left out when there are none', () => {
+    const s = savedTabs([`${O}/charts`, `${O}/breadth`], 0, O, [null, 'Market'])
+    expect(s).toEqual({ paths: ['/charts', '/breadth'], active: 0, names: [null, 'Market'] })
+    expect(parseSavedTabs(JSON.stringify(s), O)).toEqual(s)
+    expect('names' in savedTabs([`${O}/charts`], 0, O, [null])).toBe(false)
+    expect(parseSavedTabs(JSON.stringify({ paths: ['/charts', '/breadth'], active: 0, names: [4, ' A ', 'extra'] }), O)!.names).toEqual([null, 'A'])
+    expect('names' in parseSavedTabs(JSON.stringify({ paths: ['/charts'], active: 0, names: 'x' }), O)!).toBe(false)
+  })
+})
+
+describe('the tab menu', () => {
+  const noop = () => undefined
+  const acts = { rename: noop, clearName: noop, duplicate: noop, reload: noop, close: noop, closeOthers: noop, closeRight: noop }
+  const on = (s: Parameters<typeof tabMenuTemplate>[0]) => tabMenuTemplate(s, acts).filter((i) => i.label && i.enabled !== false).map((i) => i.label)
+  it('offers renaming first, and only what can be done', () => {
+    expect(on({ renamed: false, count: 3, index: 1, canAdd: true, canReload: true })).toEqual(['Rename tab', 'Duplicate tab', 'Reload tab', 'Close tab', 'Close other tabs', 'Close tabs to the right'])
+    expect(on({ renamed: true, count: 1, index: 0, canAdd: false, canReload: false })).toEqual(['Rename tab', 'Use original name'])
+    expect(on({ renamed: false, count: 3, index: 2, canAdd: true, canReload: true })).not.toContain('Close tabs to the right')
   })
 })

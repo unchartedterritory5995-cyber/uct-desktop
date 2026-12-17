@@ -8,7 +8,7 @@ import {
   forceTitle,
   layoutRects,
   makeBackHandler,
-  makeBarHandler,
+  makeBarHandler, makeRenameHandler,
   barColor,
   WINDOW_TITLE,
 } from '../src/main/windows/chrome'
@@ -147,6 +147,18 @@ describe('bar actions', () => {
     expect(got).toEqual([])
     handle({ sender: { id: 7 }, ...bar }, 2, 0)
     expect(got).toEqual([[2, 0]])
+  })
+  it('a rename needs the bar, a tab id and a string', () => {
+    const got: [number, string][] = []
+    const handle = makeRenameHandler(() => 7, (id, name) => void got.push([id, name]))
+    const bar = f(`${APP_SHELL_ORIGIN}/bar.html`)
+    handle({ sender: { id: 8 }, ...bar }, 2, 'x')
+    handle({ sender: { id: 7 }, ...f('https://uctintelligence.com/') }, 2, 'x')
+    handle({ sender: { id: 7 }, ...bar }, 0, 'x')
+    for (const bad of [null, undefined, 3, { a: 1 }]) handle({ sender: { id: 7 }, ...bar }, 2, bad)
+    expect(got).toEqual([])
+    handle({ sender: { id: 7 }, ...bar }, 2, '')
+    expect(got).toEqual([[2, '']])
   })
   it('the new-tab page is its own sender: not the bar, not the error page', () => {
     expect(isNewTabSender(f(`${APP_SHELL_ORIGIN}/newtab.html`))).toBe(true)

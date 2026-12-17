@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, WebContentsView, type WebContents } from 'electron'
+import { BrowserWindow, dialog, ipcMain, Menu, WebContentsView, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { ORIGIN, PARTITION } from '../config'
 import { APP_SHELL_ORIGIN, isNewTabSender, isShellSender } from '../app-shell'
@@ -17,13 +17,15 @@ import {
   layoutRects,
   makeBackHandler,
   makeBarHandler,
+  makeRenameHandler,
   WINDOW_TITLE,
 } from './chrome'
 import { colorrefToCss, parseCssColor } from './titlebar-color'
 import { currentCaptionColors, onThemeChange } from './titlebar'
 import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
 import { zoomAction } from './zoom'
-import { createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
+import { tabMenuTemplate } from './tab-menu'
+import { cleanTabName, createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
 
@@ -99,6 +101,8 @@ interface Tab {
   id: number
   /** The path to load when this tab is first opened (a remembered tab), or null for the new-tab page. */
   path: string | null
+  /** The member's own name for this tab; it stays while the tab moves between pages. */
+  name?: string | null
   view?: WebContentsView
   site?: WebContents
   guard?: LoadGuard
@@ -223,7 +227,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   const restore = options.restoreTabs && options.restoreTabs.paths.length ? options.restoreTabs : null
   const model = createTabModel(restore ? restore.paths.length : 1, restore ? restore.active : 0)
   const tabs = new Map<number, Tab>()
-  model.ids().forEach((id, i) => tabs.set(id, { id, path: restore ? restore.paths[i] : (options.startPath ?? '/') }))
+  model.ids().forEach((id, i) => tabs.set(id, { id, path: restore ? restore.paths[i] : (options.startPath ?? '/'), name: restore?.names?.[i] ?? null }))
   const tabListeners: ((tab: TabHandle) => void)[] = []
   const closingTabs = new Set<number>() // contents ids being closed by their tab's X
   let firstTab = true
@@ -409,6 +413,70 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     show()
   }
 
+  /** The same page in a new tab, right after this one. */
+  function duplicateTab(id: number): void {
+    const t = tabs.get(id)
+    if (!t) return
+    const url = t.site && !t.site.isDestroyed() ? t.site.getURL() : ''
+    const at = model.ids().indexOf(id) + 1
+    const copy = model.add()
+    if (copy == null) return
+    tabs.set(copy, { id: copy, path: url.startsWith(`${ORIGIN}/`) ? url.slice(ORIGIN.length) : t.path })
+    model.move(copy, at)
+    show()
+  }
+
+  /** "Close other tabs" / "Close tabs to the right": the tab that was right-clicked stays, and is on screen if the
+   * one that was is closing. Each page may ask about its own unsaved text. */
+  function closeTabs(keep: number, ids: number[]): void {
+    if (ids.includes(model.active())) select(keep)
+    for (const id of ids) closeTab(id)
+  }
+
+  function rename(id: number, name: string | null): void {
+    const t = tabs.get(id)
+    if (t) t.name = name
+    pushBar() // always: the bar waits for this after a rename
+    remember()
+  }
+
+  function popTabMenu(id: number): void {
+    const t = tabs.get(id)
+    const ids = model.ids()
+    const index = ids.indexOf(id)
+    if (!t || index < 0 || win.isDestroyed()) return
+    const site = t.site && !t.site.isDestroyed() ? t.site : null
+    let renaming = false
+    const menu = Menu.buildFromTemplate(
+      tabMenuTemplate(
+        { renamed: !!t.name, count: ids.length, index, canAdd: model.canAdd(), canReload: !!site && site.getURL().startsWith(`${ORIGIN}/`) },
+        {
+          rename: () => {
+            renaming = true
+          },
+          clearName: () => rename(id, null),
+          duplicate: () => duplicateTab(id),
+          reload: () => {
+            if (site && !site.isDestroyed()) site.reload()
+          },
+          close: () => closeTab(id),
+          closeOthers: () => closeTabs(id, model.ids().filter((x) => x !== id)),
+          closeRight: () => closeTabs(id, model.ids().slice(model.ids().indexOf(id) + 1)),
+        },
+      ),
+    )
+    // The name is typed in the tab itself, once the menu is really gone: its closing takes the keyboard back.
+    menu.popup({
+      window: win,
+      callback: () =>
+        setTimeout(() => {
+          if (!renaming || bar.isDestroyed() || !tabs.has(id)) return
+          bar.focus()
+          void bar.executeJavaScript(`window.__uctBarRename && window.__uctBarRename(${id})`).catch(() => undefined)
+        }, 0),
+    })
+  }
+
   /** The tab's X: the page may ask (unsaved text); Leave closes it, Stay keeps it. */
   function closeTab(id: number): void {
     if (model.count() <= 1) return
@@ -513,7 +581,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
         const isNew = url ? url.startsWith(`${APP_SHELL_ORIGIN}/newtab.html`) : t.path == null
         return {
           id,
-          label: isNew ? 'New tab' : tabLabel(s ? s.getTitle() : '', url, ORIGIN),
+          label: t.name ? t.name : isNew ? 'New tab' : tabLabel(s ? s.getTitle() : '', url, ORIGIN),
           icon: isNew ? 'new' : iconFor(url, ORIGIN),
           active: id === model.active(),
         }
@@ -552,7 +620,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       if (t.site && !t.site.isDestroyed()) return t.site.getURL()
       return t.path != null ? ORIGIN + t.path : ''
     })
-    options.saveTabs(savedTabs(urls, model.ids().indexOf(model.active()), ORIGIN))
+    options.saveTabs(savedTabs(urls, model.ids().indexOf(model.active()), ORIGIN, model.ids().map((id) => tabs.get(id)!.name ?? null)))
   }
 
   // ---- bar actions: only from bar.html's own top frame ----
@@ -586,6 +654,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   ipcMain.on(CHANNELS.barSelectTab, onSelect)
   ipcMain.on(CHANNELS.barCloseTab, onClose)
   ipcMain.on(CHANNELS.barMoveTab, onMove)
+  const onTabMenu = makeBarHandler(barId, (id) => popTabMenu(id!), true)
+  const onRename = makeRenameHandler(barId, (id, name) => rename(id, cleanTabName(name)))
+  ipcMain.on(CHANNELS.barTabMenu, onTabMenu)
+  ipcMain.on(CHANNELS.barRenameTab, onRename)
 
   // The new-tab page picks a page by key; only from newtab.html's top frame, inside one of our tabs.
   const onNewTabOpen = (event: Electron.IpcMainEvent, key: unknown): void => {
@@ -701,6 +773,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     ipcMain.removeListener(CHANNELS.barSelectTab, onSelect)
     ipcMain.removeListener(CHANNELS.barCloseTab, onClose)
     ipcMain.removeListener(CHANNELS.barMoveTab, onMove)
+    ipcMain.removeListener(CHANNELS.barTabMenu, onTabMenu)
+    ipcMain.removeListener(CHANNELS.barRenameTab, onRename)
     ipcMain.removeListener(CHANNELS.newTabOpen, onNewTabOpen)
     for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.close() // never leak a view past its window
   })
