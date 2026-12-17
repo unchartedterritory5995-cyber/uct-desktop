@@ -1,7 +1,8 @@
 // Pure logic for the main window's custom title bar: the window's own contents are the bar and the
 // site lives in a child view below it. Everything here is Electron-free so it is unit-tested.
 import type { Clock } from '../load-guard'
-import { isBarSender, type ShellSenderEvent } from '../app-shell'
+import { TAB_MENU_ACTIONS } from './tab-menu-items'
+import { isBarSender, isMenuSender, type ShellSenderEvent } from '../app-shell'
 import type { Rect } from './display'
 import { MAX_TABS, TAB_ICONS, type BarTab } from './tabs'
 
@@ -137,6 +138,28 @@ export function makeBarHandler(
     // A strip position: a small non-negative integer (the model clamps it to the strip).
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= 64) return
     act(tabId, index)
+  }
+}
+
+/** A right-click on a tab: its id, and where in the window (clamped; 0 when it makes no sense). */
+export function makeTabMenuHandler(
+  barId: () => number,
+  act: (tabId: number, x: number) => void,
+): (event: { sender: { id: number } } & ShellSenderEvent, tabId?: unknown, x?: unknown) => void {
+  return (event, tabId, x) => {
+    const at = typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.min(20000, Math.round(x))) : 0
+    makeBarHandler(barId, (id) => act(id!, at), true)(event, tabId)
+  }
+}
+
+/** The tab menu's answer, only from its own page: a known action, or '' (anything else counts as dismissed). */
+export function makeMenuPickHandler(
+  menuId: () => number,
+  act: (action: string) => void,
+): (event: { sender: { id: number } } & ShellSenderEvent, action?: unknown) => void {
+  return (event, action) => {
+    if (event.sender.id !== menuId() || !isMenuSender(event)) return
+    act((TAB_MENU_ACTIONS as readonly unknown[]).includes(action) ? (action as string) : '')
   }
 }
 

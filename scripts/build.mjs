@@ -39,6 +39,18 @@ await build({
   sourcemap: false,
 })
 
+// So does the tab menu's page.
+await build({
+  entryPoints: ['src/preload/menu.ts'],
+  outfile: 'dist/preload/menu.js',
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  external: ['electron'],
+  sourcemap: false,
+})
+
 // The offline page is plain static files, served by name from dist/pages.
 mkdirSync('dist/pages', { recursive: true })
 cpSync('pages', 'dist/pages', { recursive: true })

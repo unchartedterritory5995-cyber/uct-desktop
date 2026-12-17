@@ -29,9 +29,11 @@ export const CHANNELS = {
   barCloseTab: 'uct:bar-close-tab',
   // A tab dragged to a new place in the strip (owner 12-14): its id and its new 0-based index.
   barMoveTab: 'uct:bar-move-tab',
-  // A tab right-clicked (its id), and a tab renamed (its id and the typed name; '' gives the page's name back).
+  // A tab right-clicked (its id and where, in px from the window's left), and a tab renamed (its id and the typed name; '' gives the page's name back).
   barTabMenu: 'uct:bar-tab-menu',
   barRenameTab: 'uct:bar-rename-tab',
+  // The tab menu's page: the action picked, or '' when dismissed.
+  menuPick: 'uct:menu-pick',
   newTabOpen: 'uct:new-tab-open',
 } as const
 

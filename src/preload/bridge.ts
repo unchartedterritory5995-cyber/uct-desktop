@@ -50,8 +50,8 @@ export interface BarBridge {
   closeTab(id: number): void
   /** A tab dragged to `index` (0-based) in the strip. */
   moveTab(id: number, index: number): void
-  /** A tab right-clicked: the app shows its menu. */
-  tabMenu(id: number): void
+  /** A tab right-clicked, `x` px from the window's left: the app shows its menu there. */
+  tabMenu(id: number, x: number): void
   /** The name typed for a tab; '' gives the page's own name back. */
   renameTab(id: number, name: string): void
 }
@@ -74,11 +74,26 @@ export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): Ba
     moveTab: (id, index) => {
       if (tabId(id) && Number.isInteger(index) && index >= 0 && index < 64) ipc.send(CHANNELS.barMoveTab, id, index)
     },
-    tabMenu: (id) => {
-      if (tabId(id)) ipc.send(CHANNELS.barTabMenu, id)
+    tabMenu: (id, x) => {
+      if (tabId(id) && Number.isFinite(x)) ipc.send(CHANNELS.barTabMenu, id, Math.round(x))
     },
     renameTab: (id, name) => {
       if (tabId(id) && typeof name === 'string') ipc.send(CHANNELS.barRenameTab, id, name.slice(0, 200))
+    },
+  }
+}
+
+export interface MenuBridge {
+  /** The action picked in the tab menu, or '' when it was dismissed. */
+  pick(action: string): void
+}
+
+/** The tab menu page's bridge, only on the app-shell origin. */
+export function buildMenuBridge(ipc: IpcRendererLike, locationOrigin: string): MenuBridge | null {
+  if (locationOrigin !== 'app-shell://shell') return null
+  return {
+    pick: (action) => {
+      if (typeof action === 'string') ipc.send(CHANNELS.menuPick, action.slice(0, 40))
     },
   }
 }

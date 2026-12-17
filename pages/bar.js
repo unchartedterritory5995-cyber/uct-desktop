@@ -112,7 +112,7 @@ function tabElement(t, only) {
   // Right-click: the app shows the tab's menu (rename, duplicate, close ...). Never over a name being typed.
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault()
-    if (e.target.tagName !== 'INPUT' && window.uctBar) window.uctBar.tabMenu(t.id)
+    if (e.target.tagName !== 'INPUT' && window.uctBar) window.uctBar.tabMenu(t.id, e.clientX)
   })
   // Middle-click closes, as in a browser.
   el.addEventListener('auxclick', (e) => {

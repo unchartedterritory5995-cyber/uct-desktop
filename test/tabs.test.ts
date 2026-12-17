@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tabMenuTemplate } from '../src/main/windows/tab-menu'
+import { tabMenuItems } from '../src/main/windows/tab-menu-items'
 import { cleanTabName, createTabModel, iconFor, MAX_TABS, NEW_TAB_PAGES, parseSavedTabs, savedTabs, tabLabel, TAB_ICONS } from '../src/main/windows/tabs'
 
 const O = 'https://uctintelligence.com'
@@ -137,9 +137,7 @@ describe('tab names', () => {
 })
 
 describe('the tab menu', () => {
-  const noop = () => undefined
-  const acts = { rename: noop, clearName: noop, duplicate: noop, reload: noop, close: noop, closeOthers: noop, closeRight: noop }
-  const on = (s: Parameters<typeof tabMenuTemplate>[0]) => tabMenuTemplate(s, acts).filter((i) => i.label && i.enabled !== false).map((i) => i.label)
+  const on = (s: Parameters<typeof tabMenuItems>[0]) => tabMenuItems(s).flatMap((i) => (i?.enabled ? [i.label] : []))
   it('offers renaming first, and only what can be done', () => {
     expect(on({ renamed: false, count: 3, index: 1, canAdd: true, canReload: true })).toEqual(['Rename tab', 'Duplicate tab', 'Reload tab', 'Close tab', 'Close other tabs', 'Close tabs to the right'])
     expect(on({ renamed: true, count: 1, index: 0, canAdd: false, canReload: false })).toEqual(['Rename tab', 'Use original name'])

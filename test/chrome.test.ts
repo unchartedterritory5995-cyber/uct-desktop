@@ -8,7 +8,7 @@ import {
   forceTitle,
   layoutRects,
   makeBackHandler,
-  makeBarHandler, makeRenameHandler,
+  makeBarHandler, makeMenuPickHandler, makeRenameHandler, makeTabMenuHandler,
   barColor,
   WINDOW_TITLE,
 } from '../src/main/windows/chrome'
@@ -147,6 +147,29 @@ describe('bar actions', () => {
     expect(got).toEqual([])
     handle({ sender: { id: 7 }, ...bar }, 2, 0)
     expect(got).toEqual([[2, 0]])
+  })
+  it('a right-click carries a tab id and a place kept within reason', () => {
+    const got: [number, number][] = []
+    const handle = makeTabMenuHandler(() => 7, (id, x) => void got.push([id, x]))
+    const bar = f(`${APP_SHELL_ORIGIN}/bar.html`)
+    handle({ sender: { id: 8 }, ...bar }, 2, 10)
+    handle({ sender: { id: 7 }, ...f(`${APP_SHELL_ORIGIN}/menu.html`) }, 2, 10)
+    handle({ sender: { id: 7 }, ...bar }, 0, 10)
+    expect(got).toEqual([])
+    for (const x of [120, -5, 1e9, 'x']) handle({ sender: { id: 7 }, ...bar }, 2, x)
+    expect(got).toEqual([[2, 120], [2, 0], [2, 20000], [2, 0]])
+  })
+  it('the tab menu answers only from its own page, with a known action or a dismissal', () => {
+    const got: string[] = []
+    const handle = makeMenuPickHandler(() => 9, (action) => void got.push(action))
+    const menu = f(`${APP_SHELL_ORIGIN}/menu.html`)
+    handle({ sender: { id: 7 }, ...menu }, 'close')
+    handle({ sender: { id: 9 }, ...f(`${APP_SHELL_ORIGIN}/bar.html`) }, 'close')
+    handle({ sender: { id: 9 }, ...f('https://uctintelligence.com/menu.html') }, 'close')
+    handle({ sender: { id: 9 }, ...f(`${APP_SHELL_ORIGIN}/menu.html`, {}) }, 'close')
+    expect(got).toEqual([])
+    for (const a of ['close', '', 'toString', 5, null]) handle({ sender: { id: 9 }, ...menu }, a)
+    expect(got).toEqual(['close', '', '', '', ''])
   })
   it('a rename needs the bar, a tab id and a string', () => {
     const got: [number, string][] = []

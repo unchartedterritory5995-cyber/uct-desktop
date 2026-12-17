@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, Menu, WebContentsView, type WebContents } from 'electron'
+import { BrowserWindow, dialog, ipcMain, WebContentsView, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { ORIGIN, PARTITION } from '../config'
 import { APP_SHELL_ORIGIN, isNewTabSender, isShellSender } from '../app-shell'
@@ -17,14 +17,17 @@ import {
   layoutRects,
   makeBackHandler,
   makeBarHandler,
+  makeMenuPickHandler,
   makeRenameHandler,
+  makeTabMenuHandler,
   WINDOW_TITLE,
 } from './chrome'
 import { colorrefToCss, parseCssColor } from './titlebar-color'
 import { currentCaptionColors, onThemeChange } from './titlebar'
 import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
 import { zoomAction } from './zoom'
-import { tabMenuTemplate } from './tab-menu'
+import { createTabMenuView } from './tab-menu'
+import { tabMenuItems } from './tab-menu-items'
 import { cleanTabName, createTabModel, iconFor, NEW_TAB_PAGES, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
@@ -177,6 +180,8 @@ const READ_TOP = `(() => {
 })()`
 const TOP_POLL_MS = 1500
 /** After a zoom key the page re-lays out within a frame or two: read it then, not at the next poll. */
+/** The tab menu's page is made this long after launch, out of the first page's way. */
+const MENU_WARM_MS = 4000
 const ZOOM_READS_MS = [0, 30, 90, 250]
 
 const toHex = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
@@ -242,12 +247,25 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     if (win.isDestroyed()) return
     const [width, height] = win.getContentSize()
     const rects = layoutRects({ width, height }, fullScreen.isHtml())
+    tabMenu.close()
     for (const t of tabs.values()) t.view?.setBounds(rects.site)
     barView.setBounds(rects.bar)
   }
   for (const e of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const) {
     win.on(e as 'resize', relayout)
   }
+
+  // ---- a tab's right-click menu ----
+  const tabMenu = createTabMenuView(win, BAR_HEIGHT, (contents) =>
+    contents.on('before-input-event', (event, input) => {
+      if (onShortcut(input)) event.preventDefault() // the tab keys work with the menu up, and take it away
+    }),
+  )
+  setTimeout(() => {
+    if (!win.isDestroyed() && !quitting) tabMenu.warm()
+  }, MENU_WARM_MS)
+  // The empty bar is dragged by Windows itself, so a press there reaches no page.
+  for (const press of [0x00a1, 0x00a4]) win.hookWindowMessage(press, () => tabMenu.close())
 
   const activeTab = (): Tab => tabs.get(model.active())!
 
@@ -365,6 +383,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
 
   /** Puts the active tab on screen; the others are hidden and throttled (the site goes quiet in them). */
   function show(): void {
+    tabMenu.close() // the tabs are changing under it
     const t = activeTab()
     realize(t)
     // A background tab is told the desk is hidden: the website's idle mode (quotes, polling) pauses in it,
@@ -440,40 +459,29 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     remember()
   }
 
-  function popTabMenu(id: number): void {
+  function openTabMenu(id: number, x: number): void {
     const t = tabs.get(id)
     const ids = model.ids()
     const index = ids.indexOf(id)
     if (!t || index < 0 || win.isDestroyed()) return
     const site = t.site && !t.site.isDestroyed() ? t.site : null
-    let renaming = false
-    const menu = Menu.buildFromTemplate(
-      tabMenuTemplate(
-        { renamed: !!t.name, count: ids.length, index, canAdd: model.canAdd(), canReload: !!site && site.getURL().startsWith(`${ORIGIN}/`) },
-        {
-          rename: () => {
-            renaming = true
-          },
-          clearName: () => rename(id, null),
-          duplicate: () => duplicateTab(id),
-          reload: () => {
-            if (site && !site.isDestroyed()) site.reload()
-          },
-          close: () => closeTab(id),
-          closeOthers: () => closeTabs(id, model.ids().filter((x) => x !== id)),
-          closeRight: () => closeTabs(id, model.ids().slice(model.ids().indexOf(id) + 1)),
-        },
-      ),
-    )
-    // The name is typed in the tab itself, once the menu is really gone: its closing takes the keyboard back.
-    menu.popup({
-      window: win,
-      callback: () =>
-        setTimeout(() => {
-          if (!renaming || bar.isDestroyed() || !tabs.has(id)) return
-          bar.focus()
-          void bar.executeJavaScript(`window.__uctBarRename && window.__uctBarRename(${id})`).catch(() => undefined)
-        }, 0),
+    const items = tabMenuItems({ renamed: !!t.name, count: ids.length, index, canAdd: model.canAdd(), canReload: !!site && site.getURL().startsWith(`${ORIGIN}/`) })
+    tabMenu.open(x, items, (action) => {
+      if (win.isDestroyed()) return
+      if (action === 'rename' && tabs.has(id) && !bar.isDestroyed()) {
+        // The name is typed in the tab itself.
+        bar.focus()
+        void bar.executeJavaScript(`window.__uctBarRename && window.__uctBarRename(${id})`).catch(() => undefined)
+        return
+      }
+      focusSite()
+      if (!tabs.has(id)) return
+      if (action === 'original') rename(id, null)
+      else if (action === 'duplicate') duplicateTab(id)
+      else if (action === 'reload' && site && !site.isDestroyed()) site.reload()
+      else if (action === 'close') closeTab(id)
+      else if (action === 'closeOthers') closeTabs(id, model.ids().filter((other) => other !== id))
+      else if (action === 'closeRight') closeTabs(id, model.ids().slice(model.ids().indexOf(id) + 1))
     })
   }
 
@@ -654,7 +662,9 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   ipcMain.on(CHANNELS.barSelectTab, onSelect)
   ipcMain.on(CHANNELS.barCloseTab, onClose)
   ipcMain.on(CHANNELS.barMoveTab, onMove)
-  const onTabMenu = makeBarHandler(barId, (id) => popTabMenu(id!), true)
+  const onTabMenu = makeTabMenuHandler(barId, openTabMenu)
+  const onMenuPick = makeMenuPickHandler(() => tabMenu.contentsId(), (action) => tabMenu.answer(action))
+  ipcMain.on(CHANNELS.menuPick, onMenuPick)
   const onRename = makeRenameHandler(barId, (id, name) => rename(id, cleanTabName(name)))
   ipcMain.on(CHANNELS.barTabMenu, onTabMenu)
   ipcMain.on(CHANNELS.barRenameTab, onRename)
@@ -774,6 +784,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     ipcMain.removeListener(CHANNELS.barCloseTab, onClose)
     ipcMain.removeListener(CHANNELS.barMoveTab, onMove)
     ipcMain.removeListener(CHANNELS.barTabMenu, onTabMenu)
+    ipcMain.removeListener(CHANNELS.menuPick, onMenuPick)
+    tabMenu.dispose()
     ipcMain.removeListener(CHANNELS.barRenameTab, onRename)
     ipcMain.removeListener(CHANNELS.newTabOpen, onNewTabOpen)
     for (const t of tabs.values()) if (t.site && !t.site.isDestroyed()) t.site.close() // never leak a view past its window

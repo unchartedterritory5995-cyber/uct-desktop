@@ -15,6 +15,9 @@ export const SHELL_FILES: Readonly<Record<string, ShellFile>> = Object.freeze(
     'error.js': { file: 'error.js', type: 'text/javascript; charset=utf-8' },
     'bar.html': { file: 'bar.html', type: 'text/html; charset=utf-8' },
     'bar.js': { file: 'bar.js', type: 'text/javascript; charset=utf-8' },
+    'menu.html': { file: 'menu.html', type: 'text/html; charset=utf-8' },
+    'menu.js': { file: 'menu.js', type: 'text/javascript; charset=utf-8' },
+    'instrument-sans.woff2': { file: 'instrument-sans.woff2', type: 'font/woff2' }, // the website's typeface
     'newtab.html': { file: 'newtab.html', type: 'text/html; charset=utf-8' },
     'newtab.js': { file: 'newtab.js', type: 'text/javascript; charset=utf-8' },
   }),
@@ -54,6 +57,11 @@ export function isShellSender(event: ShellSenderEvent): boolean {
 /** The sender check for the title bar's actions: only the top frame of bar.html. */
 export function isBarSender(event: ShellSenderEvent): boolean {
   return isPageSender(event, '/bar.html')
+}
+
+/** The sender check for the tab menu's answer: only the top frame of menu.html. */
+export function isMenuSender(event: ShellSenderEvent): boolean {
+  return isPageSender(event, '/menu.html')
 }
 
 /** The sender check for `openPage`: only the top frame of the new-tab page. */
