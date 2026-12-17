@@ -148,12 +148,13 @@ function dragTo(clientX) {
   const maxDx = lefts[lastI] + tabsNow[lastI].offsetWidth - (lefts[me] + w)
   const dx = Math.max(minDx, Math.min(maxDx, clientX - d.x0))
   d.el.style.transform = `translateX(${dx}px)`
-  // Its center decides the place: past half of a neighbor, that neighbor slides over.
-  const center = lefts[me] + dx + w / 2
+  // Its leading edge decides the place, as in Chrome: past half of a neighbor, that neighbor slides over. (Its own
+  // center did: a wide tab could then never pass a narrower one at either end of the strip.)
+  const left = lefts[me] + dx
   let to = 0
   tabsNow.forEach((x, i) => {
     if (i === me) return
-    if (lefts[i] + x.offsetWidth / 2 < center) to++
+    if (lefts[i] + x.offsetWidth / 2 < (i < me ? left : left + w)) to++
   })
   d.to = to
   tabsNow.forEach((x, i) => {
@@ -207,7 +208,9 @@ strip.addEventListener('lostpointercapture', () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drag) endDrag(false)
 })
-window.addEventListener('blur', () => endDrag(false))
+// ⛔ No 'blur' rule here. Pressing a tab selects it, and the app then moves focus to that tab's page, so this bar
+// ALWAYS blurs at the start of a drag: ending the drag on blur meant no tab could ever be dragged (0.1.16, owner
+// 12-17). A press that is really taken away ends through pointercancel / lostpointercapture above.
 
 // The rail's edge on a whole screen pixel, where the page's own layout puts it, and its line as many whole screen
 // pixels thick as the page draws it (2 when zoomed far in). Again when the window moves to a display with another scale.

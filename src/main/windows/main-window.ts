@@ -507,8 +507,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       tabs: model.ids().map((id) => {
         const t = tabs.get(id)!
         const s = t.site && !t.site.isDestroyed() ? t.site : undefined
-        const url = s ? s.getURL() : t.path != null ? ORIGIN + t.path : ''
-        const isNew = s ? url.startsWith(`${APP_SHELL_ORIGIN}/newtab.html`) : t.path == null
+        // A view that has not loaded yet has no URL: name the tab by what it is opening, or it is first drawn as
+        // "UCT Intelligence" and changes name and width a moment later (owner 12-17).
+        const url = (s && s.getURL()) || (t.path != null ? ORIGIN + t.path : '')
+        const isNew = url ? url.startsWith(`${APP_SHELL_ORIGIN}/newtab.html`) : t.path == null
         return {
           id,
           label: isNew ? 'New tab' : tabLabel(s ? s.getTitle() : '', url, ORIGIN),
