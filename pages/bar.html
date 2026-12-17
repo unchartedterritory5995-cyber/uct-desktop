@@ -36,6 +36,9 @@
   .tab svg.ic { flex: 0 0 15px; }
   .tab.on svg.ic { color: var(--gold); }
   .tab .label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Renaming a tab: the name becomes a field in its place, as wide as what is typed. */
+  .tab input.label { font: inherit; color: inherit; flex: 0 1 auto; field-sizing: content; min-width: 48px; max-width: 220px; height: 20px; box-sizing: border-box; margin: 0 0 0 -5px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--fg) 6%, transparent); outline: none; user-select: text; }
+  .tab input.label::selection { background: color-mix(in srgb, var(--fg) 28%, transparent); }
   /* Room for the X is kept (it shows on hover, so nothing moves) but tight: the X sits 6 px after the name. */
   .tab .x { margin-left: -2px; }
   /* As in Chrome (owner 12-14): pointing at the X rings it in a small circle that just holds the glyph. */

@@ -95,6 +95,12 @@ export function tabLabel(title: string, url: string, origin: string): string {
   return label
 }
 
+/** A name the member typed for a tab, as plain short text; null when nothing is left of it. */
+export function cleanTabName(name: unknown): string | null {
+  if (typeof name !== 'string') return null
+  return name.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX).trim() || null
+}
+
 export interface BarTab {
   id: number
   label: string
@@ -177,15 +183,24 @@ export function createTabModel(count = 1, activeIndex = 0): TabModel {
 export interface SavedTabs {
   paths: (string | null)[]
   active: number
+  /** The member's own names, one per path (null: the page's name). Left out when no tab has one. */
+  names?: (string | null)[]
 }
 
 const NEW_TAB_URL = 'app-shell://shell/newtab.html'
 
 /** What to write for these tab URLs (in bar order). Only paths last-page.ts would keep are written; any other
  * page (sign-in, a link with a query, the error page) reopens on "/", and a new-tab page stays a new-tab page. */
-export function savedTabs(urls: string[], activeIndex: number, origin: string): SavedTabs {
+export function savedTabs(urls: string[], activeIndex: number, origin: string, names: (string | null)[] = []): SavedTabs {
   const paths = urls.slice(0, MAX_TABS).map((u) => (u.startsWith(NEW_TAB_URL) ? null : rememberablePath(u, origin) ?? '/'))
-  return { paths, active: Math.max(0, Math.min(paths.length - 1, activeIndex)) }
+  return { paths, active: Math.max(0, Math.min(paths.length - 1, activeIndex)), ...keptNames(names, paths.length) }
+}
+
+/** `names` for tabs.json: one entry per tab, or nothing at all when no tab has a name. */
+function keptNames(names: unknown, count: number): { names?: (string | null)[] } {
+  const list = Array.isArray(names) ? names : []
+  const clean = Array.from({ length: count }, (_, i) => cleanTabName(list[i]))
+  return clean.some((n) => n !== null) ? { names: clean } : {}
 }
 
 /** Reads tabs.json back. Anything malformed, or a path last-page.ts would not keep, is dropped to null. */
@@ -197,9 +212,9 @@ export function parseSavedTabs(text: string, origin: string): SavedTabs | null {
     return null
   }
   if (!j || typeof j !== 'object') return null
-  const { paths, active } = j as { paths?: unknown; active?: unknown }
+  const { paths, active, names } = j as { paths?: unknown; active?: unknown; names?: unknown }
   if (!Array.isArray(paths) || paths.length === 0) return null
   const clean = paths.slice(0, MAX_TABS).map((p) => (p === null ? null : typeof p === 'string' && (p === '/' || rememberablePath(origin + p, origin) === p) ? p : '/'))
   const a = typeof active === 'number' && Number.isInteger(active) ? Math.max(0, Math.min(clean.length - 1, active)) : 0
-  return { paths: clean, active: a }
+  return { paths: clean, active: a, ...keptNames(names, clean.length) }
 }

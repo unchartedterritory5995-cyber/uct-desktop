@@ -140,6 +140,17 @@ export function makeBarHandler(
   }
 }
 
+/** A tab's new name: the same sender and id checks; the text is only ever a string (cleanTabName trims it). */
+export function makeRenameHandler(
+  barId: () => number,
+  act: (tabId: number, name: string) => void,
+): (event: { sender: { id: number } } & ShellSenderEvent, tabId?: unknown, name?: unknown) => void {
+  return (event, tabId, name) => {
+    if (typeof name !== 'string') return
+    makeBarHandler(barId, (id) => act(id!, name), true)(event, tabId)
+  }
+}
+
 export interface FullScreenDeps {
   isWindowFullScreen(): boolean
   setWindowFullScreen(flag: boolean): void
