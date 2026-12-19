@@ -18,6 +18,9 @@
 //      Sunday nights: the FULL 1,568-cell matrix in resumable slices (UCT_MATRIX_WEEKEND_MIN, default 360) into one
 //      pass folder (acceptance/full-pass.json names it) until every cell is scored, then a new pass starts.
 //      UCT_NIGHTLY_MATRIX=0 skips it; UCT_MATRIX_PROBE_DIST=<dir> measures a render-probe build instead.
+//   7. Then one row on the desktop app's history lake mirror (lake-mirror-row.mjs, DT1): packs held, GB, each series'
+//      newest period and its age, unfinished downloads, into D:/uct-history/lake-mirror/rows.jsonl. Reads files only.
+//      UCT_NIGHTLY_LAKE=0 skips it.
 // Everything lands in proof-output/nightly/ (history.jsonl, one JSON per night, log.txt).
 //   A slowdown is posted the first night and every 7th night while it lasts. If it is an intended
 //   change (a page that now does more on purpose), --accept makes the next night the new normal.
@@ -34,6 +37,7 @@ import { runCanary } from './chart-canary.mjs'
 import { formatAlert as formatChartAlert } from './chart-canary-rules.mjs'
 import { matrixPlan } from './matrix-plan.mjs'
 import { membersBuildExe } from './members-build.mjs'
+import { defaultLakeDir, recordLakeMirrorRow } from './lake-mirror-row.mjs'
 
 const DRY = process.argv.includes('--dry')
 const DIR = process.env.UCT_NIGHTLY_DIR || join('proof-output', 'nightly') // override only for trials
@@ -208,7 +212,19 @@ function matrix() {
   log(`acceptance matrix: exit ${r.status ?? r.signal}; ${st ? `${st.scored}/${st.cells} cells scored (${Object.entries(st.verdicts).map(([k, v]) => `${k} ${v}`).join(', ')}), ${st.todo} to go` : 'no status written'}; ${join(out, 'grid.md')}`)
 }
 
+/** 7: the lake mirror row (files only; never fails the night). */
+function lakeMirror() {
+  if (process.env.UCT_NIGHTLY_LAKE === '0') { log('lake mirror: skipped (UCT_NIGHTLY_LAKE=0)'); return }
+  try {
+    const r = recordLakeMirrorRow({ dir: defaultLakeDir(), rowsDir: process.env.UCT_LAKE_ROWS_DIR || 'D:/uct-history/lake-mirror' })
+    log(r.held ? `lake mirror: ${r.packs} packs, ${r.heldMb} MB, ${r.parts} unfinished, ${r.stalePacks} series stale` : 'lake mirror: none on this PC (off)')
+  } catch (e) {
+    log(`lake mirror row failed: ${String((e && e.message) || e).slice(0, 200)}`)
+  }
+}
+
 await pages()
 await charts()
 matrix()
+lakeMirror()
 process.exit(0)

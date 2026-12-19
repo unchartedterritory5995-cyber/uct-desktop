@@ -276,3 +276,36 @@ describe('the bridge: getLakePiece', () => {
     expect(toLakePiecePage({ header: 'h', body: new ArrayBuffer(1) })).not.toBeNull()
   })
 })
+
+describe('reset, summary and the diagnostics row (DT1 step 2)', () => {
+  it('summary counts what is held; reset removes the whole copy and the next pass starts over', async () => {
+    const { startLakeMirror, clearLakeDir } = await import('../src/main/lake-mirror-node')
+    const { pack } = packDir()
+    const dir = mkdtempSync(join(tmpdir(), 'lake-reset-'))
+    const e = edge({ '60/2020': { bytes: pack, etag: 'e1' } })
+    const events: string[] = []
+    const m = startLakeMirror({ dir, origin: O, fetch: e.fetch, diskFree: async () => null, floor: async () => 0, record: (ev) => events.push(ev) })
+    try {
+      await m.pass()
+      const s = await m.summary()
+      expect(s).toMatchObject({ packs: 1, heldBytes: pack.length, bySeries: { '60': 1 } })
+      expect(s.lastPass).toMatchObject({ fetched: 1, failed: 0 })
+      expect(events).toContain('lake-mirror-pass')
+      expect(await m.reset()).toBe(true)
+      expect(existsSync(dir)).toBe(false)
+      expect((await m.summary()).packs).toBe(0)
+      await m.pass()
+      expect((await m.summary()).packs).toBe(1)
+      expect(await clearLakeDir(join(tmpdir(), 'never-there-lake'))).toBe(true)
+      expect(await clearLakeDir(dir, async () => { throw new Error('busy') })).toBe(false)
+    } finally { m.stop(); rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('the diagnostics line: off, or what is held and how reads went', async () => {
+    const { formatLakeDiag, buildDiagnostics } = await import('../src/main/diagnostics')
+    expect(formatLakeDiag(null)).toBe('Lake mirror: off')
+    const line = formatLakeDiag({ packs: 3, heldBytes: 3 * 1048576, bySeries: { '60': 2, '60e': 1 }, stats: { asked: 9, local: 7, noPack: 1, mismatch: 1, errors: 0 }, lastPass: { at: 0, fetched: 2, failed: 0 } })
+    expect(line).toBe('Lake mirror: packs=3 heldMb=3 series=60:2,60e:1 asked=9 local=7 noPack=1 mismatch=1 errors=0 lastPass=1970-01-01T00:00:00.000Z fetched=2 failed=0')
+    const text = buildDiagnostics({ appVersion: '1', versions: { electron: 'e', chrome: 'c', node: 'n' }, platform: 'win32', metrics: [], cacheBytes: 0 })
+    expect(text).toContain('Lake mirror: off')
+  })
+})

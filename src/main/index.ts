@@ -27,7 +27,7 @@ import { classifyUpdateError, createUpdateController, type UpdaterLike } from '.
 import { createLaunchTiming } from './launch-timing'
 import { createLastPage } from './last-page'
 import { createDiskSpace } from './disk-space'
-import { startLakeMirror } from './lake-mirror-node'
+import { clearLakeDir, startLakeMirror } from './lake-mirror-node'
 import type { FetchLike } from './lake-mirror'
 import { parseBounds } from './windows/main-window'
 import { performance } from 'node:perf_hooks'
@@ -481,7 +481,7 @@ if (!app.requestSingleInstanceLock()) {
           onQuit: quitApp,
           onAbout: () => void dialog.showMessageBox(win, { type: 'info', message: 'UCT Intelligence', detail: `Version ${app.getVersion()}` }),
           onCopyDiagnostics: () => {
-            void ses.getCacheSize().then((cacheBytes) => {
+            void Promise.all([ses.getCacheSize(), lakeMirror ? lakeMirror.summary().catch(() => null) : Promise.resolve(null)]).then(([cacheBytes, lake]) => {
               clipboard.writeText(
                 buildDiagnostics({
                   appVersion: app.getVersion(),
@@ -494,6 +494,7 @@ if (!app.requestSingleInstanceLock()) {
                     cpuPercent: Math.round(m.cpu.percentCPUUsage * 10) / 10,
                   })),
                   cacheBytes,
+                  lake,
                   events: log.tail(40),
                 }),
               )
@@ -524,6 +525,8 @@ if (!app.requestSingleInstanceLock()) {
                       clearStorage: async (cookies) => {
                         await ses.clearStorageData({ storages: resetStorages(cookies) })
                         await ses.clearCache()
+                        // the history lake copy (DT1) is app data too: removed whether or not this build runs the mirror
+                        await (lakeMirror ? lakeMirror.reset() : clearLakeDir(join(app.getPath('userData'), 'lake')))
                         consent.clear() // a denied microphone is asked about again
                       },
                       loadSite: () => created.guard.retry(),

@@ -4,7 +4,8 @@
 import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { brotliDecompress } from 'node:zlib'
-import { createLakeReader, syncLake, LAKE_BUDGET_BYTES, type FetchLike, type MirrorFs, type SyncFs, type SyncResult } from './lake-mirror'
+import { createLakeReader, heldPacks, syncLake, LAKE_BUDGET_BYTES, type FetchLike, type MirrorFs, type SyncFs, type SyncResult } from './lake-mirror'
+import type { LakeDiag } from './diagnostics'
 
 const inflateBr = promisify(brotliDecompress)
 
@@ -34,6 +35,12 @@ export const nodeSyncFs: SyncFs = {
   list: async (d) => { try { return await readdir(d) } catch { return [] } },
 }
 
+/** Reset app data removes the lake copy too, whether or not this build runs the mirror (a dev run may have left one).
+ *  Never throws. */
+export async function clearLakeDir(dir: string, remove: (p: string) => Promise<void> = (p) => rm(p, { recursive: true, force: true })): Promise<boolean> {
+  try { await remove(dir); return true } catch { return false }
+}
+
 /** The first pass waits this long after launch (the member's own first charts go first), then one pass every
  *  PASS_EVERY_MS; one pass at a time. */
 export const FIRST_PASS_MS = 2 * 60_000
@@ -53,12 +60,15 @@ export function startLakeMirror(o: LakeMirrorOptions) {
   const reader = createLakeReader({ dir: o.dir, fs: nodeMirrorFs, inflate: async (b) => new Uint8Array(await inflateBr(b)) })
   let stopped = false
   let running: Promise<SyncResult | null> | null = null
+  let paused = false
+  let lastPass: LakeDiag['lastPass'] = null
   const budget = Number.isFinite(o.budgetGb) && (o.budgetGb as number) > 0 ? (o.budgetGb as number) * 1024 ** 3 : LAKE_BUDGET_BYTES
   async function pass(): Promise<SyncResult | null> {
-    if (stopped || running) return running
+    if (stopped || paused || running) return running
     running = (async () => {
       try {
-        const r = await syncLake({ dir: o.dir, origin: o.origin, fetch: o.fetch, fs: nodeSyncFs, diskFree: o.diskFree, floor: await o.floor(), budget, stopped: () => stopped })
+        const r = await syncLake({ dir: o.dir, origin: o.origin, fetch: o.fetch, fs: nodeSyncFs, diskFree: o.diskFree, floor: await o.floor(), budget, stopped: () => stopped || paused })
+        lastPass = { at: Date.now(), fetched: r.fetched.length, failed: r.failed.length, ...(r.reason ? { reason: r.reason } : {}) }
         o.record('lake-mirror-pass', { listed: r.listed, fetched: r.fetched.length, dropped: r.dropped.length, failed: r.failed.length, heldMb: Math.round(r.heldBytes / 1048576), reason: r.reason ?? '' })
         return r
       } catch (e) {
@@ -76,6 +86,24 @@ export function startLakeMirror(o: LakeMirrorOptions) {
     readPiece: reader.readPiece,
     stats: reader.stats,
     pass,
+    /** Reset app data: stop between chunks, wait for the pass in flight, remove the whole copy, carry on (the next pass
+     *  starts over from an empty directory). */
+    async reset(): Promise<boolean> {
+      paused = true
+      try {
+        if (running) await running
+        return await clearLakeDir(o.dir)
+      } finally {
+        paused = false
+      }
+    },
+    async summary(): Promise<LakeDiag> {
+      const held = await heldPacks(o.dir, nodeSyncFs)
+      const bySeries: Record<string, number> = {}
+      let heldBytes = 0
+      for (const [k, m] of held) { const s = k.split('/')[0]; bySeries[s] = (bySeries[s] ?? 0) + 1; heldBytes += m.bytes }
+      return { packs: held.size, heldBytes, bySeries, stats: { ...reader.stats }, lastPass }
+    },
     stop() {
       stopped = true
       clearTimeout(first)
