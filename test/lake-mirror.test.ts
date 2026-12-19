@@ -277,6 +277,38 @@ describe('the bridge: getLakePiece', () => {
   })
 })
 
+describe('the bridge: getLakeIndex (DT1 step 3)', () => {
+  function rig(getLakeIndex?: (e: unknown) => Promise<unknown>) {
+    const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
+    const ipcMain: IpcMainLike = { handle: (ch, fn) => { handlers.set(ch, fn as never) }, on: () => {} }
+    registerBridgeHandlers(ipcMain, { origin: O, getInfo: () => ({ appVersion: '1', platform: 'win32' }), onAckBeforeQuit: () => {}, ...(getLakeIndex ? { getLakeIndex: getLakeIndex as never } : {}) })
+    const sent: unknown[] = []
+    const ipc: IpcRendererLike = {
+      invoke: async (ch, ...args) => { sent.push(args[0]); return handlers.get(ch)!({ senderFrame: { url: O + '/charts', parent: null } }, ...args) },
+      send: () => {}, on: () => {}, removeListener: () => {},
+    }
+    return { bridge: buildBridge(ipc, O, O)!, sent, handlers }
+  }
+  it('lists the capability and the method; the text reaches the page', async () => {
+    const r = rig(async () => '{"symbol":"BRK.B"}')
+    expect(hasDesktopFeature('lake-index', r.bridge)).toBe(true)
+    expect(CHANNELS.getLakeIndex).toBe('uct:get-lake-index')
+    expect(await r.bridge.getLakeIndex('s-BRK_2EB')).toBe('{"symbol":"BRK.B"}')
+  })
+  it('no mirror: null; a malformed name never crosses, and the main process refuses one sent around the preload', async () => {
+    expect(await rig().bridge.getLakeIndex('s-SPY')).toBeNull()
+    const seen: unknown[] = []
+    const r = rig(async (e) => { seen.push(e); return 'x' })
+    expect(await r.bridge.getLakeIndex('../s-SPY')).toBeNull()
+    expect(await r.bridge.getLakeIndex('s-spy')).toBeNull()
+    expect(r.sent).toEqual([])
+    expect(await r.handlers.get(CHANNELS.getLakeIndex)!({ senderFrame: { url: O + '/charts', parent: null } }, 's-a/../b')).toBeNull()
+    expect(seen).toEqual([])
+    expect(await rig(async () => 42).bridge.getLakeIndex('s-SPY')).toBeNull()
+    expect(await rig(async () => { throw new Error('x') }).bridge.getLakeIndex('s-SPY')).toBeNull()
+  })
+})
+
 describe('reset, summary and the diagnostics row (DT1 step 2)', () => {
   it('summary counts what is held; reset removes the whole copy and the next pass starts over', async () => {
     const { startLakeMirror, clearLakeDir } = await import('../src/main/lake-mirror-node')

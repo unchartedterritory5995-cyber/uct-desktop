@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { brotliDecompress } from 'node:zlib'
 import { createLakeReader, heldPacks, syncLake, LAKE_BUDGET_BYTES, type FetchLike, type MirrorFs, type SyncFs, type SyncResult } from './lake-mirror'
 import type { LakeDiag } from './diagnostics'
+import { createIndexReader, readCurrent, syncIndex, type IndexFs, type IndexSyncResult } from './lake-index'
 
 const inflateBr = promisify(brotliDecompress)
 
@@ -23,6 +24,8 @@ export const nodeMirrorFs: MirrorFs = {
   },
   readText,
 }
+
+export const nodeIndexFs = (): IndexFs => ({ ...nodeSyncFs, removeTree: (p) => rm(p, { recursive: true, force: true }) })
 
 export const nodeSyncFs: SyncFs = {
   readText,
@@ -62,14 +65,18 @@ export function startLakeMirror(o: LakeMirrorOptions) {
   let running: Promise<SyncResult | null> | null = null
   let paused = false
   let lastPass: LakeDiag['lastPass'] = null
+  let lastIndex: IndexSyncResult | null = null
+  const index = createIndexReader({ dir: o.dir, fs: nodeSyncFs })
   const budget = Number.isFinite(o.budgetGb) && (o.budgetGb as number) > 0 ? (o.budgetGb as number) * 1024 ** 3 : LAKE_BUDGET_BYTES
   async function pass(): Promise<SyncResult | null> {
     if (stopped || paused || running) return running
     running = (async () => {
       try {
+        // the index first: a HEAD that keeps the held copy fresh (INDEX_FRESH_MS) however long the packs take
+        lastIndex = await syncIndex({ dir: o.dir, origin: o.origin, fetch: o.fetch, fs: nodeIndexFs(), stopped: () => stopped || paused })
         const r = await syncLake({ dir: o.dir, origin: o.origin, fetch: o.fetch, fs: nodeSyncFs, diskFree: o.diskFree, floor: await o.floor(), budget, stopped: () => stopped || paused })
         lastPass = { at: Date.now(), fetched: r.fetched.length, failed: r.failed.length, ...(r.reason ? { reason: r.reason } : {}) }
-        o.record('lake-mirror-pass', { listed: r.listed, fetched: r.fetched.length, dropped: r.dropped.length, failed: r.failed.length, heldMb: Math.round(r.heldBytes / 1048576), reason: r.reason ?? '' })
+        o.record('lake-mirror-pass', { listed: r.listed, fetched: r.fetched.length, dropped: r.dropped.length, failed: r.failed.length, heldMb: Math.round(r.heldBytes / 1048576), reason: r.reason ?? '', index: lastIndex ?? '' })
         return r
       } catch (e) {
         o.record('lake-mirror-error', { message: String((e as Error)?.message ?? e).slice(0, 120) })
@@ -84,6 +91,7 @@ export function startLakeMirror(o: LakeMirrorOptions) {
   const every = setInterval(() => void pass(), PASS_EVERY_MS)
   return {
     readPiece: reader.readPiece,
+    readIndex: index.readIndex,
     stats: reader.stats,
     pass,
     /** Reset app data: stop between chunks, wait for the pass in flight, remove the whole copy, carry on (the next pass
@@ -102,7 +110,9 @@ export function startLakeMirror(o: LakeMirrorOptions) {
       const bySeries: Record<string, number> = {}
       let heldBytes = 0
       for (const [k, m] of held) { const s = k.split('/')[0]; bySeries[s] = (bySeries[s] ?? 0) + 1; heldBytes += m.bytes }
-      return { packs: held.size, heldBytes, bySeries, stats: { ...reader.stats }, lastPass }
+      const cur = await readCurrent(o.dir, nodeSyncFs)
+      return { packs: held.size, heldBytes, bySeries, stats: { ...reader.stats }, lastPass,
+        index: { last: lastIndex, etag: cur?.etag ?? null, count: cur?.count ?? 0, asOf: cur?.asOf ?? null, checkedAt: cur?.checkedAt ?? null, ...index.stats } }
     },
     stop() {
       stopped = true
