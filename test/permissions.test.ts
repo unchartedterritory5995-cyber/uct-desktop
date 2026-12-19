@@ -32,6 +32,13 @@ describe('isPermissionAllowed', () => {
     expect(isPermissionAllowed({ permission: 'clipboard-read', origin: O }, O)).toBe(false)
   })
 
+  it('grants persistent storage to the app origin only (the on-device chart store must not be evicted)', () => {
+    expect(isPermissionAllowed({ permission: 'persistent-storage', origin: O }, O)).toBe(true)
+    expect(isPermissionAllowed({ permission: 'persistent-storage', origin: `${O}/charts`, fromMainWindow: false }, O)).toBe(true)
+    expect(isPermissionAllowed({ permission: 'persistent-storage', origin: 'https://evil.example/' }, O)).toBe(false)
+    expect(isPermissionAllowed({ permission: 'persistent-storage', origin: 'http://uctintelligence.com/' }, O)).toBe(false)
+  })
+
   it('refuses everything else', () => {
     for (const permission of ['geolocation', 'clipboard-read', 'midi', 'openExternal', 'pointerLock']) {
       expect(isPermissionAllowed({ permission, origin: O }, O)).toBe(false)
