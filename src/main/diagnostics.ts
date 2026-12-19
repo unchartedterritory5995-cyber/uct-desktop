@@ -47,7 +47,7 @@ export interface LakeDiag {
   bySeries: Record<string, number>
   stats: { asked: number; local: number; noPack: number; mismatch: number; errors: number }
   lastPass: { at: number; fetched: number; failed: number; reason?: string } | null
-  index?: { last: string | null; count: number; asOf: string | null; checkedAt: number | null; asked: number; local: number; stale: number; missing: number }
+  index?: { last: string | null; etag: string | null; count: number; asOf: string | null; checkedAt: number | null; asked: number; local: number; stale: number; missing: number }
 }
 
 /** One line a member can paste: what the lake mirror holds and how its piece reads went. */
