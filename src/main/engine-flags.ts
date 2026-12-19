@@ -9,10 +9,23 @@
 // The setting (read once, before the app is ready; switches cannot change after that):
 //   unset, '' or '0'  nothing (the default: members' launches are unchanged)
 //   '1'               the preset: --max-semi-space-size=64 (MB; V8's own default on 64-bit is 16-32)
-//   otherwise         space-separated tokens, each either an allowed V8 flag `--name=N` (N inside the bounds below)
-//                     or `keep-renderer-priority` (Chromium's disable-renderer-backgrounding: a hidden or occluded
-//                     window's renderer keeps its process priority). Any token outside the list refuses the WHOLE
-//                     value (nothing is applied), so a typo never half-applies an A/B arm.
+//   otherwise         space-separated allowed V8 flags `--name=N` (N inside the bounds below). Any token outside
+//                     the list refuses the WHOLE value (nothing is applied), so a typo never half-applies an A/B arm.
+//
+// A second, separate setting, UCT_DESKTOP_KEEP_RENDERER ('1' on; anything else off, the default), appends the two
+// Chromium switches the desktop timing rig has always launched the app with, so a member's renderer can match what
+// the rig measures:
+//   disable-renderer-backgrounding        a renderer whose windows are all hidden/minimized keeps NORMAL process
+//                                         priority (Windows otherwise lowers it). Cost: while minimized, the page's
+//                                         live work (streams, alerts, ticks; already unthrottled by
+//                                         backgroundThrottling:false) competes at normal priority with the member's
+//                                         foreground apps. It adds no work of its own.
+//   disable-backgrounding-occluded-windows  a window fully COVERED by other windows (not minimized) stays 'visible'
+//                                         to its page: frames keep being produced and painted, so uncovering it
+//                                         shows a current chart at once. Cost: a covered window keeps drawing (GPU
+//                                         and CPU for every live tick), and SWR polls no longer pause while covered.
+// Neither changes the website's idle mode for a MINIMIZED desk: that comes from the shell's desk-visibility message
+// (desk-visibility.ts), not from Chromium. Live streams and alert delivery never pause either way (not SWR polls).
 // The applied value is written to the event log (`engine-flags`), so an A/B run can prove which arm it ran.
 
 export const ENGINE_FLAGS_ENV = 'UCT_DESKTOP_JSFLAGS'
@@ -27,45 +40,43 @@ export const ALLOWED_JS_FLAGS: Readonly<Record<string, readonly [number, number]
 
 export const PRESET_JS_FLAGS: readonly string[] = ['--max-semi-space-size=64']
 
-/** Chromium switches a token may add (token -> switch name). */
-export const ALLOWED_SWITCHES: Readonly<Record<string, string>> = {
-  'keep-renderer-priority': 'disable-renderer-backgrounding',
-}
+export const KEEP_RENDERER_ENV = 'UCT_DESKTOP_KEEP_RENDERER'
+/** The switches UCT_DESKTOP_KEEP_RENDERER=1 appends: the ones the desktop rig passes (rig-coverage sweep.mjs). */
+export const KEEP_RENDERER_SWITCHES: readonly string[] = ['disable-renderer-backgrounding', 'disable-backgrounding-occluded-windows']
 
 export interface EngineFlags {
   /** V8 flags for --js-flags, in the order given. */
   jsFlags: string[]
   /** Chromium switches to append (no value). */
   switches: string[]
-  /** Set when the value was refused: the token that refused it. Nothing is applied then. */
+  /** Set when the JSFLAGS value was refused: the token that refused it. No JS flag is applied then. */
   refused?: string
 }
 
-const NONE: EngineFlags = { jsFlags: [], switches: [] }
+/** The flags UCT_DESKTOP_JSFLAGS and UCT_DESKTOP_KEEP_RENDERER ask for. Pure. A refused JSFLAGS value drops only
+ * the JS flags; the renderer switches are their own setting. */
+export function resolveEngineFlags(raw: string | undefined, keepRenderer?: string | undefined): EngineFlags {
+  const switches = (keepRenderer ?? '').trim() === '1' ? [...KEEP_RENDERER_SWITCHES] : []
+  const js = resolveJsFlags(raw)
+  return js.refused ? { jsFlags: [], switches, refused: js.refused } : { jsFlags: js.jsFlags, switches }
+}
 
-/** The flags a value of UCT_DESKTOP_JSFLAGS asks for. Pure. */
-export function resolveEngineFlags(raw: string | undefined): EngineFlags {
+function resolveJsFlags(raw: string | undefined): { jsFlags: string[]; refused?: string } {
   const v = (raw ?? '').trim()
-  if (v === '' || v === '0') return NONE
-  if (v === '1') return { jsFlags: [...PRESET_JS_FLAGS], switches: [] }
+  if (v === '' || v === '0') return { jsFlags: [] }
+  if (v === '1') return { jsFlags: [...PRESET_JS_FLAGS] }
   const jsFlags: string[] = []
-  const switches: string[] = []
   const seen = new Set<string>()
   for (const tok of v.split(/\s+/)) {
-    const sw = Object.hasOwn(ALLOWED_SWITCHES, tok) ? ALLOWED_SWITCHES[tok] : undefined
-    if (sw) {
-      if (!switches.includes(sw)) switches.push(sw)
-      continue
-    }
     const m = /^--([a-z-]+)=(\d+)$/.exec(tok)
     const bounds = m && Object.hasOwn(ALLOWED_JS_FLAGS, m[1]) ? ALLOWED_JS_FLAGS[m[1]] : undefined
-    if (!m || !bounds) return { ...NONE, refused: tok }
+    if (!m || !bounds) return { jsFlags: [], refused: tok }
     const n = Number(m[2])
-    if (n < bounds[0] || n > bounds[1] || seen.has(m[1])) return { ...NONE, refused: tok }
+    if (n < bounds[0] || n > bounds[1] || seen.has(m[1])) return { jsFlags: [], refused: tok }
     seen.add(m[1])
     jsFlags.push(`--${m[1]}=${n}`)
   }
-  return { jsFlags, switches }
+  return { jsFlags }
 }
 
 /** The part of Electron's app.commandLine this needs. */
