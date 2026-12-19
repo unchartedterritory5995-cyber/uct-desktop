@@ -605,7 +605,12 @@ try {
         // focus the chart region (type-to-search opens on a printable key there)
         // the CHART SURFACE (the focusable element holding the canvas), as a member's click on the chart focuses it;
         // 2026-11-17: the first [tabindex="0"] in the widget became a header button (chartMetaItemBtn) and typing went nowhere
-        const focused = await run(`(()=>{const W=document.querySelector('${CHART}');const all=W?[...W.querySelectorAll('[tabindex="0"]')]:[];const el=all.find(e=>e.querySelector('canvas'))||all[0]||W;if(el&&el.focus){el.focus({preventScroll:true});return document.activeElement===el}return false})()`)
+        // 2026-12-19: the SHOWN layer's surface. A double-buffered slot renders the pane twice and its hidden layer (the
+        // shadow row, or a prepared timeframe) is aria-hidden, NOT inert (the app's boardLayer.js): clipped, and once at rest
+        // `visibility: hidden`. On the parity run of 12-19 the first surface in DOM order was such a layer ("CABO weekly",
+        // rested): focus() did nothing and the run stopped ("could not focus") on the 3rd typed ticker, in Electron and Chrome,
+        // while a member's click, which reaches only the shown layer, focused the chart and every typed switch landed.
+        const focused = await run(`(()=>{const W=document.querySelector('${CHART}');const all=W?[...W.querySelectorAll('[tabindex="0"]')]:[];const el=all.find(e=>e.querySelector('canvas')&&!e.closest('[inert],[aria-hidden="true"]'))||all.find(e=>e.querySelector('canvas'))||all[0]||W;if(el&&el.focus){el.focus({preventScroll:true});return document.activeElement===el}return false})()`)
         if (!focused) throw new Error('could not focus the chart for type-to-search')
         for (const ch of target) {
           const vk = ch.charCodeAt(0)
