@@ -20,4 +20,11 @@ export const APP_USER_MODEL_ID = 'com.uctintelligence.desktop'
  * idle mode (Task 22) and the updater (Task 28) exist. A dev build may turn it on with
  * UCT_DESKTOP_TRAY=1 so the behaviour can be proved on the real app first.
  */
+/**
+ * The history lake mirror (DT1, src/main/lake-mirror.ts): OFF in every production build until it ships (it must not ship
+ * before the lake's junk-bar cleanup lands: a mirror would copy what the lake holds). A dev build may turn it on with
+ * UCT_DESKTOP_LAKE=1 to prove it on the real app; `UCT_DESKTOP_LAKE_BUDGET_GB` caps its disk (default 12).
+ */
+export const LAKE_MIRROR_ENABLED = BUILD_KIND === 'dev' && process.env.UCT_DESKTOP_LAKE === '1'
+
 export const TRAY_RESIDENCY_ENABLED = BUILD_KIND === 'dev' && process.env.UCT_DESKTOP_TRAY === '1'

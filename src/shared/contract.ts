@@ -2,7 +2,7 @@
 // test/surface.test.ts keeps this file and that JSON in step. No method here accepts a URL.
 
 export const BRIDGE_VERSION = 1
-export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space'] as const
+export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror'] as const
 
 /** The only names the website may report (telemetry plan 5.1). Anything else is dropped, in the
  * preload AND in the main process. The shell turns them into enum-only telemetry events. */
@@ -19,6 +19,8 @@ export const CHANNELS = {
   appUpdate: 'uct:app-update',
   getAppUpdate: 'uct:get-app-update',
   getDiskSpace: 'uct:get-disk-space',
+  // DT1: one deep-history piece from the app's own copy of the lake (src/main/lake-mirror.ts), or null
+  getLakePiece: 'uct:get-lake-piece',
   restartToUpdate: 'uct:restart-to-update',
   retry: 'uct:retry',
   barBack: 'uct:bar-back',
@@ -55,6 +57,8 @@ export type AppUpdate = { version: string } | null
  * `at`: when statfs answered (ms since the epoch, the main process's clock). A cached answer repeats its `at`, so the
  * page's store can tell an old measure from a new one and never lets an old one reset what it has written since. */
 export type DiskSpace = { free: number; total: number; at: number } | null
+export type { LakeAsk, LakePiece } from './lake-ask'
+import type { LakeAsk, LakePiece } from './lake-ask'
 
 export interface UctDesktop {
   bridgeVersion: number
@@ -72,6 +76,10 @@ export interface UctDesktop {
   restartToUpdate(): void
   /** The free disk now (measured at most once a minute), or null. Never rejects. */
   getDiskSpace(): Promise<DiskSpace>
+  /** One deep-history piece by its place in the page's CURRENT lake index, from the app's own copy, only when the bytes
+   * held there are exactly that piece (its header CRC, symbol, series, period and column CRC); else null. Never rejects.
+   * No URL: the ask is checked field by field (shared/lake-ask.ts). Null in every production build until the mirror ships. */
+  getLakePiece(ask: LakeAsk): Promise<LakePiece | null>
 }
 
 const FEATURE_METHODS: Record<string, string[]> = {
@@ -81,6 +89,7 @@ const FEATURE_METHODS: Record<string, string[]> = {
   'site-events': ['reportEvent'],
   'app-update': ['getAppUpdate', 'onAppUpdate', 'restartToUpdate'],
   'disk-space': ['getDiskSpace'],
+  'lake-mirror': ['getLakePiece'],
 }
 
 /** True only when the bridge exists, lists the capability, and has the functions that back it. */

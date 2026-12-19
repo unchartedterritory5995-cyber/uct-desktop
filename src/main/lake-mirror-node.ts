@@ -1,0 +1,85 @@
+// The lake mirror on the real disk and the real clock (src/main/lake-mirror.ts is the logic; this is the plumbing).
+// Started only when config LAKE_MIRROR_ENABLED (a dev build with UCT_DESKTOP_LAKE=1): OFF in every production build.
+
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
+import { brotliDecompress } from 'node:zlib'
+import { createLakeReader, syncLake, LAKE_BUDGET_BYTES, type FetchLike, type MirrorFs, type SyncFs, type SyncResult } from './lake-mirror'
+
+const inflateBr = promisify(brotliDecompress)
+
+const readText = async (p: string): Promise<string | null> => {
+  try { return await readFile(p, 'utf8') } catch { return null }
+}
+
+export const nodeMirrorFs: MirrorFs = {
+  open: async (p) => {
+    const h = await open(p, 'r')
+    return {
+      read: (buf, offset, length, position) => h.read(buf, offset, length, position),
+      close: () => h.close(),
+    }
+  },
+  readText,
+}
+
+export const nodeSyncFs: SyncFs = {
+  readText,
+  writeText: (p, t) => writeFile(p, t, { encoding: 'utf8', flush: true }),
+  size: async (p) => { try { return (await stat(p)).size } catch { return null } },
+  append: (p, chunk) => appendFile(p, chunk),
+  rename: (a, b) => rename(a, b),
+  remove: (p) => rm(p, { force: true }),
+  mkdir: async (p) => { await mkdir(p, { recursive: true }) },
+  list: async (d) => { try { return await readdir(d) } catch { return [] } },
+}
+
+/** The first pass waits this long after launch (the member's own first charts go first), then one pass every
+ *  PASS_EVERY_MS; one pass at a time. */
+export const FIRST_PASS_MS = 2 * 60_000
+export const PASS_EVERY_MS = 30 * 60_000
+
+export interface LakeMirrorOptions {
+  dir: string
+  origin: string
+  fetch: FetchLike
+  diskFree(): Promise<number | null>
+  floor(): Promise<number>
+  budgetGb?: number
+  record(event: string, fields?: Record<string, unknown>): void
+}
+
+export function startLakeMirror(o: LakeMirrorOptions) {
+  const reader = createLakeReader({ dir: o.dir, fs: nodeMirrorFs, inflate: async (b) => new Uint8Array(await inflateBr(b)) })
+  let stopped = false
+  let running: Promise<SyncResult | null> | null = null
+  const budget = Number.isFinite(o.budgetGb) && (o.budgetGb as number) > 0 ? (o.budgetGb as number) * 1024 ** 3 : LAKE_BUDGET_BYTES
+  async function pass(): Promise<SyncResult | null> {
+    if (stopped || running) return running
+    running = (async () => {
+      try {
+        const r = await syncLake({ dir: o.dir, origin: o.origin, fetch: o.fetch, fs: nodeSyncFs, diskFree: o.diskFree, floor: await o.floor(), budget, stopped: () => stopped })
+        o.record('lake-mirror-pass', { listed: r.listed, fetched: r.fetched.length, dropped: r.dropped.length, failed: r.failed.length, heldMb: Math.round(r.heldBytes / 1048576), reason: r.reason ?? '' })
+        return r
+      } catch (e) {
+        o.record('lake-mirror-error', { message: String((e as Error)?.message ?? e).slice(0, 120) })
+        return null
+      } finally {
+        running = null
+      }
+    })()
+    return running
+  }
+  const first = setTimeout(() => void pass(), FIRST_PASS_MS)
+  const every = setInterval(() => void pass(), PASS_EVERY_MS)
+  return {
+    readPiece: reader.readPiece,
+    stats: reader.stats,
+    pass,
+    stop() {
+      stopped = true
+      clearTimeout(first)
+      clearInterval(every)
+    },
+  }
+}
