@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { applyEngineFlags, ENGINE_FLAGS_ENV, PRESET_JS_FLAGS, resolveEngineFlags, type CommandLineLike } from '../src/main/engine-flags'
+import { applyEngineFlags, ENGINE_FLAGS_ENV, KEEP_RENDERER_ENV, KEEP_RENDERER_SWITCHES, PRESET_JS_FLAGS, resolveEngineFlags, type CommandLineLike } from '../src/main/engine-flags'
 
 function fakeCmd(initial: Record<string, string> = {}) {
   const sw = new Map(Object.entries(initial))
@@ -24,12 +24,21 @@ describe('resolveEngineFlags', () => {
     expect(resolveEngineFlags('1')).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [] })
     expect(PRESET_JS_FLAGS).toEqual(['--max-semi-space-size=64'])
   })
-  it('takes allowed flags inside their bounds, and the renderer-priority token', () => {
-    expect(resolveEngineFlags(' --max-semi-space-size=128  --semi-space-growth-factor=4 keep-renderer-priority ')).toEqual({
+  it('takes allowed flags inside their bounds', () => {
+    expect(resolveEngineFlags(' --max-semi-space-size=128  --semi-space-growth-factor=4 ')).toEqual({
       jsFlags: ['--max-semi-space-size=128', '--semi-space-growth-factor=4'],
-      switches: ['disable-renderer-backgrounding'],
+      switches: [],
     })
-    expect(resolveEngineFlags('keep-renderer-priority')).toEqual({ jsFlags: [], switches: ['disable-renderer-backgrounding'] })
+  })
+  it('the renderer switches are their own setting, OFF unless exactly 1, and are the rig\'s two switches', () => {
+    expect(KEEP_RENDERER_SWITCHES).toEqual(['disable-renderer-backgrounding', 'disable-backgrounding-occluded-windows'])
+    for (const v of [undefined, '', '0', 'true', 'yes', '2']) expect(resolveEngineFlags(undefined, v).switches).toEqual([])
+    expect(resolveEngineFlags(undefined, ' 1 ')).toEqual({ jsFlags: [], switches: [...KEEP_RENDERER_SWITCHES] })
+    expect(resolveEngineFlags('1', '1')).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [...KEEP_RENDERER_SWITCHES] })
+    // a refused JSFLAGS value never takes the renderer setting down with it
+    expect(resolveEngineFlags('--expose-gc', '1')).toEqual({ jsFlags: [], switches: [...KEEP_RENDERER_SWITCHES], refused: '--expose-gc' })
+    // the old token is not a JS flag
+    expect(resolveEngineFlags('keep-renderer-priority').refused).toBe('keep-renderer-priority')
   })
   it('refuses the WHOLE value on any unknown, out-of-bounds, repeated or malformed token', () => {
     for (const [v, bad] of [
@@ -56,9 +65,10 @@ describe('applyEngineFlags', () => {
   })
   it('appends --js-flags and the switches', () => {
     const { cmd, appended } = fakeCmd()
-    expect(applyEngineFlags(cmd, resolveEngineFlags('--max-semi-space-size=64 keep-renderer-priority'))).toBe('--max-semi-space-size=64')
+    expect(applyEngineFlags(cmd, resolveEngineFlags('--max-semi-space-size=64', '1'))).toBe('--max-semi-space-size=64')
     expect(appended).toEqual([
       ['disable-renderer-backgrounding', undefined],
+      ['disable-backgrounding-occluded-windows', undefined],
       ['js-flags', '--max-semi-space-size=64'],
     ])
   })
@@ -69,8 +79,8 @@ describe('applyEngineFlags', () => {
   })
   it('does not append a switch the command line already has', () => {
     const { cmd, appended } = fakeCmd({ 'disable-renderer-backgrounding': '' })
-    applyEngineFlags(cmd, resolveEngineFlags('keep-renderer-priority'))
-    expect(appended).toEqual([])
+    applyEngineFlags(cmd, resolveEngineFlags(undefined, '1'))
+    expect(appended).toEqual([['disable-backgrounding-occluded-windows', undefined]])
   })
 })
 
@@ -78,8 +88,9 @@ describe('wiring', () => {
   it('the main process applies the flags from the env before the app is ready', () => {
     const src = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
     expect(ENGINE_FLAGS_ENV).toBe('UCT_DESKTOP_JSFLAGS')
+    expect(KEEP_RENDERER_ENV).toBe('UCT_DESKTOP_KEEP_RENDERER')
     const apply = src.indexOf('applyEngineFlags(app.commandLine, ef)')
-    const resolve = src.indexOf('resolveEngineFlags(process.env[ENGINE_FLAGS_ENV])')
+    const resolve = src.indexOf('resolveEngineFlags(process.env[ENGINE_FLAGS_ENV], process.env[KEEP_RENDERER_ENV])')
     expect(resolve).toBeGreaterThan(0)
     expect(apply).toBeGreaterThan(resolve)
     // before anything that waits for ready or opens a window
