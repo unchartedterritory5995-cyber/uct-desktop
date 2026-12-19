@@ -7,6 +7,7 @@ import { registerBridgeHandlers } from './bridge/handlers'
 import { APP_USER_MODEL_ID, LAKE_MIRROR_ENABLED, ORIGIN, PARTITION, TRAY_RESIDENCY_ENABLED } from './config'
 import { buildDiagnostics } from './diagnostics'
 import { createEventLog } from './event-log'
+import { applyEngineFlags, ENGINE_FLAGS_ENV, resolveEngineFlags } from './engine-flags'
 import { createDeskVisibilityReporter } from './desk-visibility'
 import { buildMenuTemplate, performReset, resetStorages } from './menu'
 import { installPolicy } from './policy/install'
@@ -44,6 +45,13 @@ if (!app.requestSingleInstanceLock()) {
   crashReporter.start({ uploadToServer: false })
   const log = createEventLog({ dir: join(app.getPath('userData'), 'logs'), fs: nodeLogFs, now: () => Date.now() })
   const session0 = log.startSession(app.getVersion())
+  // Engine flags for the renderer (engine-flags.ts, DT2): OFF unless UCT_DESKTOP_JSFLAGS is set. Must run before
+  // the app is ready (renderers take their command line from here). The value in force goes to the black box.
+  {
+    const ef = resolveEngineFlags(process.env[ENGINE_FLAGS_ENV])
+    if (ef.refused) log.record('engine-flags', { refused: ef.refused })
+    else if (ef.jsFlags.length || ef.switches.length) log.record('engine-flags', { jsFlags: applyEngineFlags(app.commandLine, ef), switches: ef.switches.join(' ') })
+  }
   // Main-process stalls in the first 20 s of a launch (the network stack waits on this thread for the
   // cookie key, so a blocked main thread blocks the first page request). Black box only.
   {
