@@ -332,6 +332,21 @@ describe('reset, summary and the diagnostics row (DT1 step 2)', () => {
       expect(await clearLakeDir(dir, async () => { throw new Error('busy') })).toBe(false)
     } finally { m.stop(); rmSync(dir, { recursive: true, force: true }) }
   })
+  it('a pass asked while a reset runs never starts (nothing is fetched into the directory being removed)', async () => {
+    const { startLakeMirror } = await import('../src/main/lake-mirror-node')
+    const { pack } = packDir()
+    const dir = mkdtempSync(join(tmpdir(), 'lake-reset-'))
+    const e = edge({ '60/2020': { bytes: pack, etag: 'e1' } })
+    const m = startLakeMirror({ dir, origin: O, fetch: e.fetch, diskFree: async () => null, floor: async () => 0, record: () => {} })
+    try {
+      const reset = m.reset()
+      const pass = m.pass()
+      await reset
+      await pass
+      expect(e.asked).toEqual([])
+      expect((await m.summary()).packs).toBe(0)
+    } finally { m.stop(); rmSync(dir, { recursive: true, force: true }) }
+  })
   it('the diagnostics line: off, or what is held and how reads went', async () => {
     const { formatLakeDiag, buildDiagnostics } = await import('../src/main/diagnostics')
     expect(formatLakeDiag(null)).toBe('Lake mirror: off')
