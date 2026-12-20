@@ -68,7 +68,10 @@ export function parityErrors(platform, mine, siteCopy, ledger) {
       if (homes.length !== 1) errors.push(`${where}: the ledger leaves ${app} undecided on "${cap}" (found ${homes.join('+') || 'none'}; want exactly one of platforms / not_applicable / gap)`)
     }
   }
-  for (const cap of Object.keys(said)) {
+  // Only `unsupported` forbids listing this shell in `platforms`: a `conditional` capability is reported by SOME
+  // builds (Android native-push with google-services.json), so the row may list it (the site keeps its fallback)
+  // or carry a gap.
+  for (const cap of Object.keys(mine.unsupported || {})) {
     const row = ledger[cap]
     if (row && (row.platforms || []).includes(platform)) errors.push(`${where}: this contract says it lacks "${cap}" but the ledger lists ${platform} in platforms`)
   }

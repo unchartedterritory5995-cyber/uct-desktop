@@ -32,4 +32,10 @@ describe('site parity', () => {
     const row = { badge: { platforms: ['ios', 'android'], gap: { desktop: 'taskbar badge not built' } } }
     expect(parityErrors('android', phone, phone, row)).toEqual(['android: this contract says it lacks "badge" but the ledger lists android in platforms'])
   })
+
+  it('accepts a CONDITIONAL capability listed in platforms (some builds report it)', () => {
+    const phone = { capabilities: [], methods: [], conditional: { 'native-push': 'only with google-services.json' } }
+    const row = { 'native-push': { platforms: ['ios', 'android'], gap: { desktop: 'no desktop push yet' } } }
+    expect(parityErrors('android', phone, phone, row)).toEqual([])
+  })
 })
