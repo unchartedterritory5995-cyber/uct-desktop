@@ -1,8 +1,9 @@
-import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type DiskSpace, type SiteEvent } from '../../shared/contract'
+import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type DiskSpace, type LakeAsk, type LakePiece, type SiteEvent } from '../../shared/contract'
+import { toLakeAsk } from '../../shared/lake-ask'
 import { assertTrustedSender, type SenderEventLike } from './sender'
 
 export interface IpcMainLike {
-  handle(channel: string, listener: (event: SenderEventLike) => unknown): void
+  handle(channel: string, listener: (event: SenderEventLike, ...args: unknown[]) => unknown): void
   on(channel: string, listener: (event: SenderEventLike, ...args: unknown[]) => void): void
 }
 
@@ -19,6 +20,8 @@ export interface BridgeDeps {
   onRestartToUpdate?(): void
   /** The free disk of the volume holding the app's data (cached, never rejects), or null. */
   getDiskSpace?(): Promise<DiskSpace>
+  /** One piece from the app's lake mirror (src/main/lake-mirror.ts createLakeReader), or null. Absent: always null. */
+  getLakePiece?(ask: LakeAsk): Promise<LakePiece | null>
 }
 
 export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void {
@@ -59,6 +62,17 @@ export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void
     assertTrustedSender(event, deps.origin)
     try {
       return (await deps.getDiskSpace?.()) ?? null
+    } catch {
+      return null
+    }
+  })
+  ipc.handle(CHANNELS.getLakePiece, async (event, raw) => {
+    assertTrustedSender(event, deps.origin)
+    // checked again here: the preload is not the only thing that can send on this channel
+    const ask = toLakeAsk(raw)
+    if (!ask || !deps.getLakePiece) return null
+    try {
+      return (await deps.getLakePiece(ask)) ?? null
     } catch {
       return null
     }

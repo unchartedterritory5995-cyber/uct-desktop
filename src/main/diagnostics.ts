@@ -37,6 +37,25 @@ export interface DiagnosticsInput {
   cacheBytes: number
   /** Newest event-log lines (already scrubbed once; scrubbed again here). */
   events?: string[]
+  /** The history lake mirror (DT1, lake-mirror.ts): null/absent = off in this build. */
+  lake?: LakeDiag | null
+}
+
+export interface LakeDiag {
+  packs: number
+  heldBytes: number
+  bySeries: Record<string, number>
+  stats: { asked: number; local: number; noPack: number; mismatch: number; errors: number }
+  lastPass: { at: number; fetched: number; failed: number; reason?: string } | null
+}
+
+/** One line a member can paste: what the lake mirror holds and how its piece reads went. */
+export function formatLakeDiag(l: LakeDiag | null | undefined): string {
+  if (!l) return 'Lake mirror: off'
+  const series = Object.entries(l.bySeries).map(([s, n]) => `${s}:${n}`).join(',') || '-'
+  const pass = l.lastPass ? ` lastPass=${new Date(l.lastPass.at).toISOString()} fetched=${l.lastPass.fetched} failed=${l.lastPass.failed}${l.lastPass.reason ? ` reason=${l.lastPass.reason}` : ''}` : ' lastPass=none'
+  const s = l.stats
+  return `Lake mirror: packs=${l.packs} heldMb=${Math.round(l.heldBytes / 1048576)} series=${series} asked=${s.asked} local=${s.local} noPack=${s.noPack} mismatch=${s.mismatch} errors=${s.errors}${pass}`
 }
 
 export function buildDiagnostics(d: DiagnosticsInput): string {
@@ -45,6 +64,7 @@ export function buildDiagnostics(d: DiagnosticsInput): string {
     `Electron ${d.versions.electron}, Chrome ${d.versions.chrome}, Node ${d.versions.node}`,
     `Platform ${d.platform}`,
     `Partition cache bytes: ${d.cacheBytes}`,
+    formatLakeDiag(d.lake),
     'Processes:',
     ...d.metrics.map((m) => `  ${m.type} pid=${m.pid} memoryKb=${m.memoryKb} cpu=${m.cpuPercent}${m.note ? ` ${m.note}` : ''}`),
     ...(d.events && d.events.length ? ['Recent events:', ...d.events.map((e) => `  ${e}`)] : []),

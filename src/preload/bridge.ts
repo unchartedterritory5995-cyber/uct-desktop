@@ -1,4 +1,5 @@
-import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
+import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type LakePiece, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
+import { toLakeAsk } from '../shared/lake-ask'
 
 export interface IpcRendererLike {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>
@@ -27,6 +28,13 @@ export function toDiskSpacePage(d: unknown): DiskSpace {
   const { free, total, at } = d as { free?: unknown; total?: unknown; at?: unknown }
   if (typeof free !== 'number' || typeof total !== 'number' || typeof at !== 'number' || !Number.isFinite(free) || !Number.isFinite(total) || !Number.isFinite(at)) return null
   return free >= 0 && total > 0 && free <= total ? { free, total, at } : null
+}
+
+/** Only `{ header: string, body: ArrayBuffer }` (a piece's header JSON and its inflated columns) or null reaches the page. */
+export function toLakePiecePage(p: unknown): LakePiece | null {
+  if (!p || typeof p !== 'object') return null
+  const { header, body } = p as { header?: unknown; body?: unknown }
+  return typeof header === 'string' && body instanceof ArrayBuffer ? { header, body } : null
 }
 
 /** The shell pages' tiny bridge, only on the app-shell origin: the error page's `retry`, and the new-tab
@@ -122,5 +130,10 @@ export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOri
     onAppUpdate: (cb) => subscribe(ipc, CHANNELS.appUpdate, (u) => cb(toAppUpdate(u))),
     restartToUpdate: () => ipc.send(CHANNELS.restartToUpdate),
     getDiskSpace: () => ipc.invoke(CHANNELS.getDiskSpace).then(toDiskSpacePage, () => null),
+    // only a well-formed ask crosses (the main process checks it again)
+    getLakePiece: (ask) => {
+      const a = toLakeAsk(ask)
+      return a ? ipc.invoke(CHANNELS.getLakePiece, a).then(toLakePiecePage, () => null) : Promise.resolve(null)
+    },
   }
 }

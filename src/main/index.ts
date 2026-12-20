@@ -4,7 +4,7 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { installShellProtocol, registerShellScheme } from './app-shell-protocol'
 import { registerBridgeHandlers } from './bridge/handlers'
-import { APP_USER_MODEL_ID, ORIGIN, PARTITION, TRAY_RESIDENCY_ENABLED } from './config'
+import { APP_USER_MODEL_ID, LAKE_MIRROR_ENABLED, ORIGIN, PARTITION, TRAY_RESIDENCY_ENABLED } from './config'
 import { buildDiagnostics } from './diagnostics'
 import { createEventLog } from './event-log'
 import { createDeskVisibilityReporter } from './desk-visibility'
@@ -27,6 +27,8 @@ import { classifyUpdateError, createUpdateController, type UpdaterLike } from '.
 import { createLaunchTiming } from './launch-timing'
 import { createLastPage } from './last-page'
 import { createDiskSpace } from './disk-space'
+import { clearLakeDir, startLakeMirror } from './lake-mirror-node'
+import type { FetchLike } from './lake-mirror'
 import { parseBounds } from './windows/main-window'
 import { performance } from 'node:perf_hooks'
 import { loadRegisterRestart, registerOsRestart, restartedByWindows } from './os-restart'
@@ -184,6 +186,23 @@ if (!app.requestSingleInstanceLock()) {
       microphoneGate,
       (opener, url, front) => mainWin?.openLink(opener, url, front) ?? false,
     )
+    const diskSpace = createDiskSpace({ path: app.getPath('userData') })
+    // DT1: the app's own copy of the history lake (src/main/lake-mirror.ts). OFF in every production build.
+    const lakeMirror = LAKE_MIRROR_ENABLED
+      ? startLakeMirror({
+        dir: join(app.getPath('userData'), 'lake'),
+        origin: ORIGIN,
+        // the partition's session: the member's own cookies (the edge checks the entitlement)
+        fetch: ((url, init) => session.fromPartition(PARTITION).fetch(url, init)) as FetchLike,
+        diskFree: async () => (await diskSpace())?.free ?? null,
+        // the device store's own floor (website deviceStore/engine.js M5b: min(2 GiB, 10% of the disk)) PLUS 2 GiB: the lake
+        // never takes the room the device store's next generation (~0.9 GB of packs) needs
+        floor: async () => { const d = await diskSpace(); return (d ? Math.min(2 * 1024 ** 3, d.total * 0.1) : 2 * 1024 ** 3) + 2 * 1024 ** 3 },
+        budgetGb: Number(process.env.UCT_DESKTOP_LAKE_BUDGET_GB) || undefined,
+        record: (e, f) => log.record(e, f as Record<string, string | number | boolean>),
+      })
+      : null
+    if (lakeMirror) app.once('will-quit', () => lakeMirror.stop())
     registerBridgeHandlers(ipcMain, {
       origin: ORIGIN,
       getInfo: () => ({ appVersion: app.getVersion(), platform: process.platform }),
@@ -194,7 +213,8 @@ if (!app.requestSingleInstanceLock()) {
       },
       getAppUpdate: () => updateHub.get(),
       // the website's device store keeps a floor of this volume free (its own storage lives in userData)
-      getDiskSpace: createDiskSpace({ path: app.getPath('userData') }),
+      getDiskSpace: diskSpace,
+      ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask) } : {}),
       // The normal quit first (onBeforeQuit, unsaved-text prompt, Stay cancels); will-quit installs.
       onRestartToUpdate: () => {
         if (!updateHub.requestRestart()) return
@@ -461,7 +481,7 @@ if (!app.requestSingleInstanceLock()) {
           onQuit: quitApp,
           onAbout: () => void dialog.showMessageBox(win, { type: 'info', message: 'UCT Intelligence', detail: `Version ${app.getVersion()}` }),
           onCopyDiagnostics: () => {
-            void ses.getCacheSize().then((cacheBytes) => {
+            void Promise.all([ses.getCacheSize(), lakeMirror ? lakeMirror.summary().catch(() => null) : Promise.resolve(null)]).then(([cacheBytes, lake]) => {
               clipboard.writeText(
                 buildDiagnostics({
                   appVersion: app.getVersion(),
@@ -474,6 +494,7 @@ if (!app.requestSingleInstanceLock()) {
                     cpuPercent: Math.round(m.cpu.percentCPUUsage * 10) / 10,
                   })),
                   cacheBytes,
+                  lake,
                   events: log.tail(40),
                 }),
               )
@@ -504,6 +525,8 @@ if (!app.requestSingleInstanceLock()) {
                       clearStorage: async (cookies) => {
                         await ses.clearStorageData({ storages: resetStorages(cookies) })
                         await ses.clearCache()
+                        // the history lake copy (DT1) is app data too: removed whether or not this build runs the mirror
+                        await (lakeMirror ? lakeMirror.reset() : clearLakeDir(join(app.getPath('userData'), 'lake')))
                         consent.clear() // a denied microphone is asked about again
                       },
                       loadSite: () => created.guard.retry(),
