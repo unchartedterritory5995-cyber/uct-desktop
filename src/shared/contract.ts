@@ -2,7 +2,7 @@
 // test/surface.test.ts keeps this file and that JSON in step. No method here accepts a URL.
 
 export const BRIDGE_VERSION = 1
-export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror'] as const
+export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror', 'lake-index'] as const
 
 /** The only names the website may report (telemetry plan 5.1). Anything else is dropped, in the
  * preload AND in the main process. The shell turns them into enum-only telemetry events. */
@@ -21,6 +21,8 @@ export const CHANNELS = {
   getDiskSpace: 'uct:get-disk-space',
   // DT1: one deep-history piece from the app's own copy of the lake (src/main/lake-mirror.ts), or null
   getLakePiece: 'uct:get-lake-piece',
+  // DT1 step 3: one symbol's lake index document from the app's own copy (src/main/lake-index.ts), or null
+  getLakeIndex: 'uct:get-lake-index',
   restartToUpdate: 'uct:restart-to-update',
   retry: 'uct:retry',
   barBack: 'uct:bar-back',
@@ -80,6 +82,10 @@ export interface UctDesktop {
    * held there are exactly that piece (its header CRC, symbol, series, period and column CRC); else null. Never rejects.
    * No URL: the ask is checked field by field (shared/lake-ask.ts). Null in every production build until the mirror ships. */
   getLakePiece(ask: LakeAsk): Promise<LakePiece | null>
+  /** One symbol's lake index (its JSON text, the very document the edge serves at /api/hist/v1/index/<enc>.json) from the
+   * app's own copy of the lake's bulk index, only while that copy was confirmed current within INDEX_FRESH_MS; else null.
+   * Null in every production build until the mirror ships. */
+  getLakeIndex(enc: string): Promise<string | null>
 }
 
 const FEATURE_METHODS: Record<string, string[]> = {
@@ -90,6 +96,7 @@ const FEATURE_METHODS: Record<string, string[]> = {
   'app-update': ['getAppUpdate', 'onAppUpdate', 'restartToUpdate'],
   'disk-space': ['getDiskSpace'],
   'lake-mirror': ['getLakePiece'],
+  'lake-index': ['getLakeIndex'],
 }
 
 /** True only when the bridge exists, lists the capability, and has the functions that back it. */

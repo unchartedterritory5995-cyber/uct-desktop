@@ -1,5 +1,5 @@
 import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type LakePiece, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
-import { toLakeAsk } from '../shared/lake-ask'
+import { toLakeAsk, toLakeEnc } from '../shared/lake-ask'
 
 export interface IpcRendererLike {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>
@@ -134,6 +134,10 @@ export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOri
     getLakePiece: (ask) => {
       const a = toLakeAsk(ask)
       return a ? ipc.invoke(CHANNELS.getLakePiece, a).then(toLakePiecePage, () => null) : Promise.resolve(null)
+    },
+    getLakeIndex: (enc) => {
+      const e = toLakeEnc(enc)
+      return e ? ipc.invoke(CHANNELS.getLakeIndex, e).then((t) => (typeof t === 'string' && t ? t : null), () => null) : Promise.resolve(null)
     },
   }
 }

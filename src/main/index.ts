@@ -214,7 +214,7 @@ if (!app.requestSingleInstanceLock()) {
       getAppUpdate: () => updateHub.get(),
       // the website's device store keeps a floor of this volume free (its own storage lives in userData)
       getDiskSpace: diskSpace,
-      ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask) } : {}),
+      ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask), getLakeIndex: (enc) => lakeMirror.readIndex(enc) } : {}),
       // The normal quit first (onBeforeQuit, unsaved-text prompt, Stay cancels); will-quit installs.
       onRestartToUpdate: () => {
         if (!updateHub.requestRestart()) return

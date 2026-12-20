@@ -188,7 +188,7 @@ export function planSync(
 
 // ── THE DOWNLOAD (one pass; the caller schedules passes) ─────────────────────────────────────────────
 export interface FetchLike {
-  (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<{
+  (url: string, init?: { method?: 'GET' | 'HEAD'; headers?: Record<string, string>; signal?: AbortSignal }): Promise<{
     status: number
     headers: { get(name: string): string | null }
     json(): Promise<unknown>

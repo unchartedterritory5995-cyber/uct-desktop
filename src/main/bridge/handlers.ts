@@ -1,5 +1,5 @@
 import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type DiskSpace, type LakeAsk, type LakePiece, type SiteEvent } from '../../shared/contract'
-import { toLakeAsk } from '../../shared/lake-ask'
+import { toLakeAsk, toLakeEnc } from '../../shared/lake-ask'
 import { assertTrustedSender, type SenderEventLike } from './sender'
 
 export interface IpcMainLike {
@@ -22,6 +22,8 @@ export interface BridgeDeps {
   getDiskSpace?(): Promise<DiskSpace>
   /** One piece from the app's lake mirror (src/main/lake-mirror.ts createLakeReader), or null. Absent: always null. */
   getLakePiece?(ask: LakeAsk): Promise<LakePiece | null>
+  /** One symbol's index text from the app's lake index copy (src/main/lake-index.ts), or null. Absent: always null. */
+  getLakeIndex?(enc: string): Promise<string | null>
 }
 
 export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void {
@@ -73,6 +75,17 @@ export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void
     if (!ask || !deps.getLakePiece) return null
     try {
       return (await deps.getLakePiece(ask)) ?? null
+    } catch {
+      return null
+    }
+  })
+  ipc.handle(CHANNELS.getLakeIndex, async (event, raw) => {
+    assertTrustedSender(event, deps.origin)
+    const enc = toLakeEnc(raw)
+    if (!enc || !deps.getLakeIndex) return null
+    try {
+      const t = await deps.getLakeIndex(enc)
+      return typeof t === 'string' && t ? t : null
     } catch {
       return null
     }

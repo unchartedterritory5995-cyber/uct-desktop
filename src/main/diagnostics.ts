@@ -47,6 +47,7 @@ export interface LakeDiag {
   bySeries: Record<string, number>
   stats: { asked: number; local: number; noPack: number; mismatch: number; errors: number }
   lastPass: { at: number; fetched: number; failed: number; reason?: string } | null
+  index?: { last: string | null; etag: string | null; count: number; asOf: string | null; checkedAt: number | null; asked: number; local: number; stale: number; missing: number }
 }
 
 /** One line a member can paste: what the lake mirror holds and how its piece reads went. */
@@ -55,7 +56,8 @@ export function formatLakeDiag(l: LakeDiag | null | undefined): string {
   const series = Object.entries(l.bySeries).map(([s, n]) => `${s}:${n}`).join(',') || '-'
   const pass = l.lastPass ? ` lastPass=${new Date(l.lastPass.at).toISOString()} fetched=${l.lastPass.fetched} failed=${l.lastPass.failed}${l.lastPass.reason ? ` reason=${l.lastPass.reason}` : ''}` : ' lastPass=none'
   const s = l.stats
-  return `Lake mirror: packs=${l.packs} heldMb=${Math.round(l.heldBytes / 1048576)} series=${series} asked=${s.asked} local=${s.local} noPack=${s.noPack} mismatch=${s.mismatch} errors=${s.errors}${pass}`
+  const ix = l.index ? ` index=${l.index.last ?? 'none'} count=${l.index.count} asOf=${l.index.asOf ?? '-'} checked=${l.index.checkedAt ? new Date(l.index.checkedAt).toISOString() : '-'} idxLocal=${l.index.local}/${l.index.asked} idxStale=${l.index.stale}` : ''
+  return `Lake mirror: packs=${l.packs} heldMb=${Math.round(l.heldBytes / 1048576)} series=${series} asked=${s.asked} local=${s.local} noPack=${s.noPack} mismatch=${s.mismatch} errors=${s.errors}${pass}${ix}`
 }
 
 export function buildDiagnostics(d: DiagnosticsInput): string {
