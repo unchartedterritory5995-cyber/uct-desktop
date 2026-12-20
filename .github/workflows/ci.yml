@@ -20,3 +20,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
+      # Owner rule 2026-12-20 (one change, every app): this contract must be vendored by the website and decided for
+      # desktop, iOS and Android in its docs/native_capabilities.json. Reads the public UCT-Dashboard master.
+      - run: node scripts/check-site-parity.mjs
