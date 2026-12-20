@@ -62,6 +62,20 @@ describe('syncIndex + createIndexReader', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it("a file holding ANOTHER symbol's document never answers for the asked one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lake-idx-'))
+    const t = Date.parse('2026-12-19T15:00:00Z')
+    try {
+      await syncIndex({ dir, origin: O, fetch: edge({ gz: DOC(), etag: 'e1' }).fetch, fs: FS, now: () => t })
+      const { copyFileSync } = await import('node:fs')
+      const g = join(dir, 'index', 'g1')
+      copyFileSync(join(g, 's-SPY.json'), join(g, 's-QQQ.json'))
+      const r = createIndexReader({ dir, fs: FS, now: () => t })
+      expect(await r.readIndex('s-SPY')).not.toBeNull()
+      expect(await r.readIndex('s-QQQ')).toBeNull()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('a clock set back (a check from the future) is no check', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lake-idx-'))
     let t = Date.parse('2026-12-19T15:00:00Z')
