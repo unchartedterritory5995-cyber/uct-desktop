@@ -2,7 +2,7 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
-## Phone parity, 0.1.22 candidate (2026-12-21, Lane D)
+## Phone parity, 0.1.22 (2026-12-21, Lane D; published, see the end of this section)
 
 - **What (branch `feat/desktop-parity-notify`):** capabilities `badge` (taskbar overlay + tray tooltip, `src/main/badge.ts`),
   `alert-notify` (the site's bell asks the shell to show each alert; one OS notification per tag across tabs, a click brings
@@ -18,7 +18,32 @@ Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a r
   session label, memberSync desk-return probe, ledger rows). It must merge FIRST (this repo's CI parity check reads its master).
 - **Proof:** `node scripts/proofs/parity-proof.mjs` (production build, fresh profile, CDP attach: Playwright's
   `electron.launch` times out on this PC with Electron 45, the released 0.1.21 too) = 6/6 PASS on 2026-12-21.
-- **Not done:** recent symbols in the Jump List; a desktop "Send to my phone". Release not published (owner).
+- **Not done:** recent symbols in the Jump List; a desktop "Send to my phone".
+
+### 0.1.22 PUBLISHED at 100% (2026-12-21 ~17:18 CT, owner: "yes publish desktop 0.1.22")
+
+- #27 merged as `0e081a7`, version bump #28 as `59e4691` (the released commit). `node scripts/release.mjs publish` from a
+  fresh clone: feed read back anonymously, installer 122,600,472 bytes, SHA-256 `DFF98835...E02B4643`. Unsigned, like
+  every release so far.
+- **Checked on the packaged build and on the installed app** (throwaway profile, main process through `--inspect`): starts
+  as 0.1.22, one tray icon, close hides to the tray, the tray icon's click and a second launch bring it back, the tray
+  menu's Quit exits in ~0.5 s with one `exit` line. An attached inspector holds the process open at exit: disconnect
+  before timing a quit.
+- **Installed 0.1.21 -> 0.1.22 on this PC:** found at 60 s, downloaded in 3 s, the site's prompt shown, "Restart to
+  update" clicked, closed 6.7 s later, installed exe 0.1.22, relaunched ~35 s after the click.
+- ⛔ **A packaged build run from a folder repoints the installed app's Start Menu shortcut.** A run of the 0.1.22
+  `win-unpacked` exe rewrote `Start Menu\Programs\UCT Intelligence.lnk` (target, working folder, a toast activator
+  CLSID) to that exe within a second of its launch and first close to the tray (which shows a notification); no code in
+  `src/` writes a shortcut, so it is Electron 45's doing. Which of the two triggers it was not separated. The installer's
+  relaunch after an update starts the app through that shortcut, so it opened the unpacked build on the member profile.
+  Fixed by running the installed exe once on a throwaway profile (it rewrote the shortcut back). After any proof on an
+  unpacked build: check the shortcut's target. Members are not affected (their exe is the shortcut's own target).
+- `scripts/proofs/update-e2e.mjs` is stale for tray residency: its last step sends WM_CLOSE to the relaunched app, which
+  now only hides it to the tray (and spends the member's one-time hint). End-of-session to its window
+  (WM_QUERYENDSESSION, then WM_ENDSESSION) makes the app run its normal quit (`exit` reason `session-end`).
+- **Rollback:** `node scripts/release.mjs halt v0.1.22` stops it reaching anyone else within ~5 minutes; installs that
+  already have it are fixed only by a higher version (the updater never goes back). One PC: user environment variable
+  `UCT_DESKTOP_TRAY=0`, then restart the app (close = quit again).
 
 ## Chart canary inside the nightly speed check (2026-11-20)
 
