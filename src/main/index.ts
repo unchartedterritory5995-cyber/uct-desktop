@@ -45,7 +45,8 @@ if (!app.requestSingleInstanceLock()) {
   crashReporter.start({ uploadToServer: false })
   const log = createEventLog({ dir: join(app.getPath('userData'), 'logs'), fs: nodeLogFs, now: () => Date.now() })
   const session0 = log.startSession(app.getVersion())
-  // Engine flags for the renderer (engine-flags.ts, DT2): OFF unless UCT_DESKTOP_JSFLAGS / UCT_DESKTOP_KEEP_RENDERER is set. Must run before
+  // Engine flags for the renderer (engine-flags.ts, DT2): the JS preset is ON (UCT_DESKTOP_JSFLAGS=0 turns it off); the
+  // renderer switches stay OFF unless UCT_DESKTOP_KEEP_RENDERER=1. Must run before
   // the app is ready (renderers take their command line from here). The value in force goes to the black box.
   {
     const ef = resolveEngineFlags(process.env[ENGINE_FLAGS_ENV], process.env[KEEP_RENDERER_ENV])

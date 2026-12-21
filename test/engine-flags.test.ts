@@ -17,12 +17,12 @@ function fakeCmd(initial: Record<string, string> = {}) {
 }
 
 describe('resolveEngineFlags', () => {
-  it('is OFF by default: unset, empty, blank and 0 ask for nothing', () => {
-    for (const v of [undefined, '', '   ', '0']) expect(resolveEngineFlags(v)).toEqual({ jsFlags: [], switches: [] })
-  })
-  it('1 is the preset', () => {
-    expect(resolveEngineFlags('1')).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [] })
+  it('the preset is ON by default: unset, empty, blank and 1 all ask for it', () => {
+    for (const v of [undefined, '', '   ', '1', ' 1 ']) expect(resolveEngineFlags(v)).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [] })
     expect(PRESET_JS_FLAGS).toEqual(['--max-semi-space-size=64'])
+  })
+  it('0 is the kill switch: no JS flag at all', () => {
+    for (const v of ['0', ' 0 ']) expect(resolveEngineFlags(v)).toEqual({ jsFlags: [], switches: [] })
   })
   it('takes allowed flags inside their bounds', () => {
     expect(resolveEngineFlags(' --max-semi-space-size=128  --semi-space-growth-factor=4 ')).toEqual({
@@ -33,7 +33,8 @@ describe('resolveEngineFlags', () => {
   it('the renderer switches are their own setting, OFF unless exactly 1, and are the rig\'s two switches', () => {
     expect(KEEP_RENDERER_SWITCHES).toEqual(['disable-renderer-backgrounding', 'disable-backgrounding-occluded-windows'])
     for (const v of [undefined, '', '0', 'true', 'yes', '2']) expect(resolveEngineFlags(undefined, v).switches).toEqual([])
-    expect(resolveEngineFlags(undefined, ' 1 ')).toEqual({ jsFlags: [], switches: [...KEEP_RENDERER_SWITCHES] })
+    expect(resolveEngineFlags('0', ' 1 ')).toEqual({ jsFlags: [], switches: [...KEEP_RENDERER_SWITCHES] })
+    expect(resolveEngineFlags(undefined, '1')).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [...KEEP_RENDERER_SWITCHES] })
     expect(resolveEngineFlags('1', '1')).toEqual({ jsFlags: [...PRESET_JS_FLAGS], switches: [...KEEP_RENDERER_SWITCHES] })
     // a refused JSFLAGS value never takes the renderer setting down with it
     expect(resolveEngineFlags('--expose-gc', '1')).toEqual({ jsFlags: [], switches: [...KEEP_RENDERER_SWITCHES], refused: '--expose-gc' })
@@ -58,9 +59,9 @@ describe('resolveEngineFlags', () => {
 })
 
 describe('applyEngineFlags', () => {
-  it('appends nothing when nothing was asked', () => {
+  it('appends nothing when nothing was asked (the kill switch)', () => {
     const { cmd, appended } = fakeCmd()
-    expect(applyEngineFlags(cmd, resolveEngineFlags(undefined))).toBe('')
+    expect(applyEngineFlags(cmd, resolveEngineFlags('0'))).toBe('')
     expect(appended).toEqual([])
   })
   it('appends --js-flags and the switches', () => {
@@ -79,7 +80,7 @@ describe('applyEngineFlags', () => {
   })
   it('does not append a switch the command line already has', () => {
     const { cmd, appended } = fakeCmd({ 'disable-renderer-backgrounding': '' })
-    applyEngineFlags(cmd, resolveEngineFlags(undefined, '1'))
+    applyEngineFlags(cmd, resolveEngineFlags('0', '1'))
     expect(appended).toEqual([['disable-backgrounding-occluded-windows', undefined]])
   })
 })

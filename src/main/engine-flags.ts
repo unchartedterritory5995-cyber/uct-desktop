@@ -1,4 +1,5 @@
-// Engine flags for the website's renderer (DT2, desktop GC). OFF unless UCT_DESKTOP_JSFLAGS is set.
+// Engine flags for the website's renderer (DT2, desktop GC). The JS preset is ON by default; UCT_DESKTOP_JSFLAGS=0 is
+// the kill switch.
 //
 // Why: a chart switch that lands on a V8 full GC waits for it (forced full GC measured 225-390 ms at a 206-245 MB
 // heap in the web app, 2026-12-08). The cheapest Electron-side lever is the young generation's size: a bigger
@@ -7,8 +8,10 @@
 // web app; the desktop shell can, because it owns the renderer's command line.
 //
 // The setting (read once, before the app is ready; switches cannot change after that):
-//   unset, '' or '0'  nothing (the default: members' launches are unchanged)
-//   '1'               the preset: --max-semi-space-size=64 (MB; V8's own default on 64-bit is 16-32)
+//   unset, '' or '1'  the preset, --max-semi-space-size=64 (MB; V8's own default on 64-bit is 16-32). DEFAULT since
+//                     2026-12-21: on the desktop rig (4 arms, 2 seeds, 654 vs 657 profiled switches) it took switches
+//                     with a >= 50 ms GC from 0.9% to 0.2% and the <= 60 ms share from 78.0% to 87.8%.
+//   '0'               nothing (the kill switch: the renderer runs on V8's own young-generation sizing)
 //   otherwise         space-separated allowed V8 flags `--name=N` (N inside the bounds below). Any token outside
 //                     the list refuses the WHOLE value (nothing is applied), so a typo never half-applies an A/B arm.
 //
@@ -63,8 +66,8 @@ export function resolveEngineFlags(raw: string | undefined, keepRenderer?: strin
 
 function resolveJsFlags(raw: string | undefined): { jsFlags: string[]; refused?: string } {
   const v = (raw ?? '').trim()
-  if (v === '' || v === '0') return { jsFlags: [] }
-  if (v === '1') return { jsFlags: [...PRESET_JS_FLAGS] }
+  if (v === '0') return { jsFlags: [] }
+  if (v === '' || v === '1') return { jsFlags: [...PRESET_JS_FLAGS] }
   const jsFlags: string[] = []
   const seen = new Set<string>()
   for (const tok of v.split(/\s+/)) {
