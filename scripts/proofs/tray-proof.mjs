@@ -1,4 +1,5 @@
-// Tray residency on the real app (dev build, UCT_DESKTOP_TRAY=1). Run `UCT_BUILD_KIND=dev npm run build`
+// Tray residency on the real app (UCT_DESKTOP_TRAY=1: a debug run keeps close = quit unless it asks; members have it ON
+// from 0.1.22). Run `UCT_BUILD_KIND=dev npm run build`
 // first. Checks, each a PASS/FAIL row:
 //   T-close     closing the main window hides it; the app keeps running; the black box logs it
 //   T-reopen    a REAL second launch (separate process, same profile) shows it again; time to visible

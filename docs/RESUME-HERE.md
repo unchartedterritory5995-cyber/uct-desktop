@@ -2,6 +2,24 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
+## Phone parity, 0.1.22 candidate (2026-12-21, Lane D)
+
+- **What (branch `feat/desktop-parity-notify`):** capabilities `badge` (taskbar overlay + tray tooltip, `src/main/badge.ts`),
+  `alert-notify` (the site's bell asks the shell to show each alert; one OS notification per tag across tabs, a click brings
+  the desk forward from the tray and routes the tab on screen; `src/main/alert-notifier.ts`), `quick-actions` (`onOpenPath` +
+  a Windows Jump List with the phones' Search / Alerts / Today / Charts, `--uct-open=<path>`; `src/main/jump-list.ts`).
+  `checkMinShell` is wired (website `min_version.desktop` = `APP_MIN_VERSION_DESKTOP`: below it the update is fetched at once;
+  the website shows the update screen). The session UA carries ` UCTApp/desktop/<version>` (`src/main/user-agent.ts`).
+- **Tray residency is ON** (`UCT_DESKTOP_TRAY=0` = close quits, as before; debug/proof runs keep close = quit unless they set
+  `UCT_DESKTOP_TRAY=1`). Residency now installs a waiting update while the desk is hidden >= 10 min outside the extended
+  session, through the normal quit; unsaved text cancels it silently (`update-install-deferred-unsaved`); the relaunch comes
+  back hidden (`relaunch-hidden.json`, `src/main/hidden-relaunch.ts`). First close shows one "still running" notification.
+- **Website half:** UCT-Dashboard PR (AlertBell + hooks/useAlertVoice.js, PhoneAppUpdate desktop branch, app_config desktop,
+  session label, memberSync desk-return probe, ledger rows). It must merge FIRST (this repo's CI parity check reads its master).
+- **Proof:** `node scripts/proofs/parity-proof.mjs` (production build, fresh profile, CDP attach: Playwright's
+  `electron.launch` times out on this PC with Electron 45, the released 0.1.21 too) = 6/6 PASS on 2026-12-21.
+- **Not done:** recent symbols in the Jump List; a desktop "Send to my phone". Release not published (owner).
+
 ## Chart canary inside the nightly speed check (2026-11-20)
 
 - **What:** `scripts/nightly/chart-canary.mjs` (rules in `chart-canary-rules.mjs`, tests `test/chart-canary.test.ts`) measures production in headless Chrome as the bench member, on its own persistent profile `D:\uct-history\canary\profile`, through `scripts/proofs/indicator-flip-proof.mjs`: two linked charts D + 60m down the S&P 500 (30 switches: both on screen, first candles, each chart), typed never-opened tickers on D/60/5 (6 each, a 6-night block rotation of 36), a 100-switch soak with the JS heap read after a full GC at 0/50/100, and every page error and unhandled rejection. Why: the ~20 MB-per-switch leak (uct-dashboard PR #2228) was live for days and only a hand-run soak found it.
