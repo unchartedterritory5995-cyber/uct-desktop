@@ -16,15 +16,19 @@ export const PARTITION = 'persist:uct'
 export const APP_USER_MODEL_ID = 'com.uctintelligence.desktop'
 
 /**
- * Tray residency (owner decision 2026-11-10). OFF in every production build until the website's
- * idle mode (Task 22) and the updater (Task 28) exist. A dev build may turn it on with
- * UCT_DESKTOP_TRAY=1 so the behaviour can be proved on the real app first.
- */
-/**
  * The history lake mirror (DT1, src/main/lake-mirror.ts): OFF in every production build until it ships (it must not ship
  * before the lake's junk-bar cleanup lands: a mirror would copy what the lake holds). A dev build may turn it on with
  * UCT_DESKTOP_LAKE=1 to prove it on the real app; `UCT_DESKTOP_LAKE_BUDGET_GB` caps its disk (default 12).
  */
 export const LAKE_MIRROR_ENABLED = BUILD_KIND === 'dev' && process.env.UCT_DESKTOP_LAKE === '1'
 
-export const TRAY_RESIDENCY_ENABLED = BUILD_KIND === 'dev' && process.env.UCT_DESKTOP_TRAY === '1'
+/**
+ * Tray residency is ON from 0.1.22 (phone parity: alerts reach a member whose window is closed, like push on the phones).
+ * The two preconditions set when it was decided (2026-11-10) exist now: the website's idle mode (desk-visibility) and the updater, and residency.ts installs
+ * a waiting update while the desk is hidden outside the extended session. `UCT_DESKTOP_TRAY=0` turns it off (close = quit,
+ * as before). Proof and debug runs keep close = quit unless they ask with UCT_DESKTOP_TRAY=1 (index.ts).
+ */
+export function trayResidencyEnabled(env: Record<string, string | undefined>): boolean {
+  return env.UCT_DESKTOP_TRAY !== '0'
+}
+export const TRAY_RESIDENCY_ENABLED = trayResidencyEnabled(process.env)

@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, session, Tray, webContents } from 'electron'
+import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, session, Tray, webContents } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { release } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +24,14 @@ import { followSiteTheme, installThemedTitleBars } from './windows/titlebar'
 import { createTelemetry, netCode, reasonCode } from './telemetry'
 import { autoUpdater as appUpdater } from 'electron-updater'
 import { createAppUpdateHub } from './app-update'
-import { classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
+import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
+import { openPathFromArgv } from '../shared/app-path'
+import { createAlertNotifier } from './alert-notifier'
+import { badgeBitmap, badgeDescription } from './badge'
+import { userTasks } from './jump-list'
+import { leaveHiddenMarker, takeHiddenMarker } from './hidden-relaunch'
+import { withAppMarker } from './user-agent'
+import { rmSync } from 'node:fs'
 import { createLaunchTiming } from './launch-timing'
 import { createLastPage } from './last-page'
 import { createDiskSpace } from './disk-space'
@@ -75,6 +82,8 @@ if (!app.requestSingleInstanceLock()) {
   // does) and when UCT_DESKTOP_TELEMETRY=0, so measurement runs never count as member machines.
   const debugRun = app.commandLine.hasSwitch('remote-debugging-port') ||
     process.argv.some((a) => a.startsWith('--remote-debugging-port') || a.startsWith('--inspect'))
+  // Tray residency (config.ts): on for members; a proof or debug run keeps close = quit unless it asks for the tray.
+  const trayOn = TRAY_RESIDENCY_ENABLED && (!debugRun || process.env.UCT_DESKTOP_TRAY === '1')
   const telemetryOn = process.env.UCT_DESKTOP_TELEMETRY !== '0' && !debugRun
   // A/B switches for the launch proof (launch-cold.mjs), honoured ONLY in a debug run: `late-show` waits for
   // the title bar page before showing the window, `no-preconnect` skips the early connection. Members never
@@ -151,15 +160,27 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   let residency: ReturnType<typeof createResidency> | undefined
+  // An update residency is installing while the desk is hidden: a page's unsaved text cancels it silently (no prompt).
+  let autoInstalling = false
   let tray: Tray | undefined // kept referenced, or it is garbage-collected and vanishes
   let openWhenReady = false
+  // A path the app was asked to open (a Jump List task's --uct-open, a clicked alert notification) before it was ready.
+  let pendingOpenPath: string | null = null
+  // Bring the desk forward and open `path` in the tab on screen (the page's router; the preload loads it when nothing
+  // listens yet). Set once the main window exists.
+  let openInApp: ((path: string | null) => void) | null = null
   // A second launch (desktop icon, Start menu) opens the resident desk instantly. A second login-item
   // start (--hidden) must not pop a window, and a click before the app is ready is kept, not lost.
   app.on('second-instance', (_e, argv) => {
     if (launchedHidden(argv)) return
-    if (residency) residency.open()
+    const path = openPathFromArgv(argv)
+    if (openInApp) openInApp(path)
+    else if (residency) residency.open()
     else if (main) focusExistingWindow(main)
-    else openWhenReady = true
+    else {
+      openWhenReady = true
+      pendingOpenPath = path ?? pendingOpenPath
+    }
   })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
@@ -177,6 +198,17 @@ if (!app.requestSingleInstanceLock()) {
     // first page request does not pay for it (speed plan 4.2). Two sockets: the page and its first API call.
     if (!proofAb.includes('no-preconnect')) {
       try { session.fromPartition(PARTITION).preconnect({ url: ORIGIN, numSockets: 2 }) } catch { /* best effort */ }
+    }
+    // The app names itself to the website like the phone apps do (` UCTApp/desktop/<version>`): Settings -> Active
+    // sessions says "UCT desktop app 0.1.22", and the server's per-device-class session limit, the "On your ..." chips
+    // and the client scorecard read it (website api/services/client_platform.py). Before any page or request.
+    try {
+      const ses0 = session.fromPartition(PARTITION)
+      ses0.setUserAgent(withAppMarker(ses0.getUserAgent(), app.getVersion()))
+    } catch { /* best effort: the server still knows Electron's own marker */ }
+    // The Jump List: the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
+    if (process.platform === 'win32' && app.isPackaged) {
+      try { app.setUserTasks(userTasks(process.execPath)) } catch { /* decoration */ }
     }
     // Windows Update restarts: reopen UCT after the reboot, like a browser (never after a crash or hang).
     if (restartedByWindows(process.argv)) log.record('launch-after-windows-restart')
@@ -212,6 +244,42 @@ if (!app.requestSingleInstanceLock()) {
       })
       : null
     if (lakeMirror) app.once('will-quit', () => lakeMirror.stop())
+    // The unread alert badge (badge.ts) on the taskbar button and the tray tooltip; the website's bell sets the count.
+    let badgeCount = 0
+    let badgeTarget: BrowserWindow | undefined
+    const drawBadge = () => {
+      const w = badgeTarget
+      const words = badgeDescription(badgeCount)
+      tray?.setToolTip(words ? `UCT Intelligence: ${words}` : 'UCT Intelligence')
+      if (!w || w.isDestroyed()) return
+      if (process.platform !== 'win32') {
+        app.setBadgeCount(badgeCount)
+        return
+      }
+      const bmp = badgeBitmap(badgeCount)
+      try {
+        w.setOverlayIcon(bmp ? nativeImage.createFromBitmap(Buffer.from(bmp.data), { width: bmp.width, height: bmp.height, scaleFactor: 2 }) : null, words)
+      } catch { /* decoration */ }
+    }
+    // Alert notifications (alert-notifier.ts). Electron drops a click on a notification it has garbage-collected, so
+    // each one is held until it is clicked or closed (at most the last 20).
+    const liveNotes = new Set<Notification>()
+    const notifier = createAlertNotifier({
+      show: (n, onClick) => {
+        if (!Notification.isSupported()) return
+        const note = new Notification({ title: n.title, body: n.body, silent: true })
+        const done = () => liveNotes.delete(note)
+        note.on('click', () => {
+          done()
+          onClick()
+        })
+        note.on('close', done)
+        liveNotes.add(note)
+        if (liveNotes.size > 20) liveNotes.delete(liveNotes.values().next().value as Notification)
+        note.show()
+      },
+      open: (path) => openInApp?.(path),
+    })
     registerBridgeHandlers(ipcMain, {
       origin: ORIGIN,
       getInfo: () => ({ appVersion: app.getVersion(), platform: process.platform }),
@@ -221,6 +289,12 @@ if (!app.requestSingleInstanceLock()) {
         else if (name === 'desk_restored') telemetry?.noteDeskRestored()
       },
       getAppUpdate: () => updateHub.get(),
+      setBadge: (n) => {
+        if (n === badgeCount) return
+        badgeCount = n
+        drawBadge()
+      },
+      showNotification: (n) => notifier.notify(n),
       // the website's device store keeps a floor of this volume free (its own storage lives in userData)
       getDiskSpace: diskSpace,
       ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask), getLakeIndex: (enc) => lakeMirror.readIndex(enc) } : {}),
@@ -241,6 +315,22 @@ if (!app.requestSingleInstanceLock()) {
       appUpdater.on('update-available', () => log.record('update-available'))
       appUpdater.on('update-downloaded', () => log.record('update-downloaded'))
       updates = createUpdateController({ updater: appUpdater as unknown as UpdaterLike, onState: (st) => updateHub.onState(st) })
+      // The website's floor for this app (GET /api/app/config min_version.desktop, APP_MIN_VERSION_DESKTOP): below it,
+      // fetch the update NOW instead of in a minute, so the site's "Update UCT Intelligence" screen can offer
+      // "Restart to update" as soon as possible. The screen itself is the website's (PhoneAppUpdate.jsx); fails open.
+      void checkMinShell({
+        fetchControl: async () => {
+          const r = await net.fetch(`${ORIGIN}/api/app/config`, { credentials: 'omit' })
+          if (!r.ok) return null
+          const j = (await r.json()) as { min_version?: { desktop?: unknown } }
+          return { min_shell_version: j?.min_version?.desktop }
+        },
+        shellVersion: app.getVersion(),
+      }).then((verdict) => {
+        if (verdict !== 'update-required') return
+        log.record('min-shell-below-floor')
+        void updates?.check()
+      })
       const first = setTimeout(() => void updates?.check(), 60_000)
       const every = setInterval(() => void updates?.check(), 4 * 60 * 60_000)
       app.once('will-quit', () => {
@@ -280,7 +370,14 @@ if (!app.requestSingleInstanceLock()) {
       })
     })
 
-    const startHidden = TRAY_RESIDENCY_ENABLED && launchedHidden(process.argv) && !openWhenReady
+    // A cold start from a Jump List task opens that path as the first page (the remembered tabs still come back).
+    const coldOpenPath = openPathFromArgv(process.argv) ?? pendingOpenPath
+    pendingOpenPath = null
+    // After an update residency installed while the desk was hidden, come back hidden too (hidden-relaunch.ts).
+    const hiddenMarker = join(app.getPath('userData'), 'relaunch-hidden.json')
+    const markerFs = { readFile: nodeStoreFs.readFile, writeFile: (f: string, d: string) => nodeStoreFs.writeFile(f, d), rm: (f: string) => rmSync(f, { force: true }) }
+    const relaunchHidden = takeHiddenMarker(markerFs, hiddenMarker, Date.now())
+    const startHidden = trayOn && (launchedHidden(process.argv) || relaunchHidden) && !openWhenReady && !coldOpenPath
     // Reopen on the member's last page (last-page.ts): what they expect, and on "/" the site waits for
     // the sign-in check before it starts fetching the page's code.
     const lastPage = createLastPage({ file: join(app.getPath('userData'), 'last-page.json'), fs: nodeStoreFs, origin: ORIGIN })
@@ -292,9 +389,10 @@ if (!app.requestSingleInstanceLock()) {
     } catch {
       /* none yet: one tab on the last page */
     }
+    if (coldOpenPath && restoreTabs) restoreTabs = { ...restoreTabs, paths: restoreTabs.paths.map((p, i) => (i === restoreTabs!.active ? coldOpenPath : p)) }
     let lastTabsJson = ''
     const created = createMainWindow({
-      startPath: lastPage.startPath(),
+      startPath: coldOpenPath ?? lastPage.startPath(),
       restoreTabs,
       deskState: () => desk.current(),
       saveTabs: (t) => {
@@ -334,13 +432,23 @@ if (!app.requestSingleInstanceLock()) {
     })
     const win = created.win
     barContentsId = created.bar.id
+    badgeTarget = win
+    drawBadge()
+    // Bring the desk forward (from the tray, or minimized) and open `path` in the tab on screen.
+    openInApp = (path) => {
+      if (residency) residency.open()
+      else focusExistingWindow(win)
+      if (!path) return
+      const site = created.site
+      if (site && !site.isDestroyed()) site.send(CHANNELS.openPath, path)
+    }
     let resetting = false
     main = win
     const quitApp = () => {
       residency?.quitRequested()
       quit.requestQuit('quit')
     }
-    if (TRAY_RESIDENCY_ENABLED) {
+    if (trayOn) {
     // Only the windows this hide made invisible come back, in the state they had: a board the member
     // had minimized stays minimized.
     let hiddenByUs: { w: BrowserWindow; minimized: boolean }[] = []
@@ -362,17 +470,24 @@ if (!app.requestSingleInstanceLock()) {
         hiddenByUs = []
         focusExistingWindow(win)
       },
-      // Not wired yet: Task 28's electron-updater client and feed come first. Until then nothing is
-      // ever pending, and installUpdate is unreachable by construction.
-      hasPendingUpdate: () => false,
-      // Fails safe: until the website reports what is at stake (unsaved text, armed alerts, audio,
-      // microphone), every moment counts as busy.
-      isBusy: () => true,
-      installUpdate: () => log.record('update-install-not-wired'),
+      // A downloaded update the feed still offers (app-update.ts), on an installed build with updates on.
+      hasPendingUpdate: () => updatesOn && updateHub.get() !== null,
+      // The site's own stakes surface during the quit itself: the quit handshake docks the desk (onBeforeQuit), and a
+      // page with unsaved text refuses to unload, which cancels this install (no prompt at night: see autoInstalling).
+      // The microphone or a playing alert cannot be live on a desk hidden for 10 minutes outside the extended session.
+      isBusy: () => false,
+      installUpdate: () => {
+        if (!updateHub.requestRestart()) return
+        log.record('update-install-while-hidden')
+        autoInstalling = true
+        leaveHiddenMarker(markerFs, hiddenMarker, Date.now())
+        residency?.quitRequested()
+        quit.requestQuit('quit')
+      },
     })
     const openDesk = () => residency?.open()
     tray = new Tray(nativeImage.createFromPath(join(__dirname, '..', 'icon.png')).resize({ width: 16, height: 16 }))
-    tray.setToolTip('UCT Intelligence')
+    tray.setToolTip(badgeDescription(badgeCount) ? `UCT Intelligence: ${badgeDescription(badgeCount)}` : 'UCT Intelligence')
     const buildTrayMenu = () =>
       Menu.buildFromTemplate([
         { label: 'Open UCT Intelligence', click: openDesk },
@@ -396,13 +511,32 @@ if (!app.requestSingleInstanceLock()) {
       residency.startHidden()
       log.record('started-in-tray')
     }
-    } // TRAY_RESIDENCY_ENABLED
+    } // trayOn
     if (openWhenReady) focusExistingWindow(win)
+    // The first time the window closes to the tray, say so once: the app is still running and alerts still come.
+    function trayHintOnce(): void {
+      const file = join(app.getPath('userData'), 'tray-hint.json')
+      try {
+        nodeStoreFs.readFile(file)
+        return
+      } catch { /* not shown yet */ }
+      try { nodeStoreFs.writeFile(file, JSON.stringify({ at: Date.now() })) } catch { /* shown again next time: harmless */ }
+      if (!Notification.isSupported()) return
+      const note = new Notification({
+        title: 'UCT Intelligence is still running',
+        body: 'Your alerts keep coming while the window is closed. To quit, right-click the UCT icon in the taskbar tray.',
+        silent: true,
+      })
+      note.on('click', () => residency?.open())
+      liveNotes.add(note)
+      note.show()
+    }
 
     win.on('close', (event) => {
       if (!quit.allowClose() && residency?.onClose() === 'hide') {
         event.preventDefault()
         log.record('hidden-to-tray')
+        trayHintOnce()
         return
       }
       if (!quit.allowClose()) {
@@ -421,6 +555,8 @@ if (!app.requestSingleInstanceLock()) {
       if (created.isClosingTab(site)) return // a tab's own X: main-window.ts asks about that tab alone
       created.closer.promptShown()
       const leave = quit.handleUnloadPrevented(() => {
+        // an install residency started at night never asks: unsaved text means not now (handled below)
+        if (autoInstalling) return false
         // A modal parented to a hidden window may never surface, and this one blocks the main
         // process: bring the desk back first so the member can see the question.
         if (!win.isDestroyed() && !win.isVisible()) {
@@ -439,6 +575,13 @@ if (!app.requestSingleInstanceLock()) {
       })
       if (leave || resetting) event.preventDefault() // preventDefault lets the unload go ahead
       else {
+        if (autoInstalling) {
+          // the install residency started found unsaved text: stay resident, try again on a later run
+          autoInstalling = false
+          updateHub.cancelRestart()
+          try { rmSync(hiddenMarker, { force: true }) } catch { /* it ages out */ }
+          log.record('update-install-deferred-unsaved')
+        }
         created.closer.reset() // Stay: a later X must work again
         residency?.quitCancelled() // ...and hide to the tray again, not quit
       }

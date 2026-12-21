@@ -1,5 +1,6 @@
-import { CHANNELS, SITE_EVENTS, type AppUpdate, type DesktopInfo, type DiskSpace, type LakeAsk, type LakePiece, type SiteEvent } from '../../shared/contract'
+import { CHANNELS, SITE_EVENTS, type AlertNotification, type AppUpdate, type DesktopInfo, type DiskSpace, type LakeAsk, type LakePiece, type SiteEvent } from '../../shared/contract'
 import { toLakeAsk, toLakeEnc } from '../../shared/lake-ask'
+import { toAlertNotification, toBadgeCount } from '../../shared/notify-shape'
 import { assertTrustedSender, type SenderEventLike } from './sender'
 
 export interface IpcMainLike {
@@ -24,7 +25,13 @@ export interface BridgeDeps {
   getLakePiece?(ask: LakeAsk): Promise<LakePiece | null>
   /** One symbol's index text from the app's lake index copy (src/main/lake-index.ts), or null. Absent: always null. */
   getLakeIndex?(enc: string): Promise<string | null>
+  /** The page's unread alert count (already checked: 0-9999). */
+  setBadge?(count: number): void
+  /** Show an alert notification for the page that asked (`sender`: its web contents id). True when shown now. */
+  showNotification?(n: AlertNotification, sender: number): boolean
 }
+
+type WithSender = { sender?: { id?: unknown } }
 
 export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void {
   ipc.handle(CHANNELS.getInfo, (event) => {
@@ -77,6 +84,27 @@ export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void
       return (await deps.getLakePiece(ask)) ?? null
     } catch {
       return null
+    }
+  })
+  ipc.on(CHANNELS.setBadge, (event, raw) => {
+    try {
+      assertTrustedSender(event, deps.origin)
+    } catch {
+      return
+    }
+    const n = toBadgeCount(raw)
+    if (n !== null) deps.setBadge?.(n)
+  })
+  ipc.handle(CHANNELS.showNotification, (event, raw) => {
+    assertTrustedSender(event, deps.origin)
+    // checked again here: the preload is not the only thing that can send on this channel
+    const n = toAlertNotification(raw)
+    const sender = (event as WithSender).sender?.id
+    if (!n || !deps.showNotification || typeof sender !== 'number') return false
+    try {
+      return deps.showNotification(n, sender) === true
+    } catch {
+      return false
     }
   })
   ipc.handle(CHANNELS.getLakeIndex, async (event, raw) => {

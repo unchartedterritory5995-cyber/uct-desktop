@@ -47,6 +47,10 @@ export function createAppUpdateHub(deps: AppUpdateHubDeps) {
       restart = true
       return true
     },
+    /** The restart asked for did not happen (the quit was cancelled): a later ordinary quit installs, without run-after. */
+    cancelRestart(): void {
+      restart = false
+    },
     /** At will-quit: start the installer with run-after (true) or leave it to install-on-quit (false). */
     restartRequested(): boolean {
       return restart && pending !== null && !sessionEnding

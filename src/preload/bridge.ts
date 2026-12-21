@@ -1,4 +1,6 @@
-import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type LakePiece, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
+import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type LakePiece, type OpenPath, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
+import { toAppPath } from '../shared/app-path'
+import { toAlertNotification, toBadgeCount } from '../shared/notify-shape'
 import { toLakeAsk, toLakeEnc } from '../shared/lake-ask'
 
 export interface IpcRendererLike {
@@ -111,9 +113,29 @@ export function buildMenuBridge(ipc: IpcRendererLike, locationOrigin: string): M
   }
 }
 
-/** Null unless the page is on the app origin: the preload exposes nothing anywhere else. */
-export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOrigin: string): UctDesktop | null {
+/**
+ * Null unless the page is on the app origin: the preload exposes nothing anywhere else. `load(path)` is how the page is
+ * sent to a path the shell asked it to open while the page has no onOpenPath listener (it has not loaded its router yet,
+ * or it is an older site): a plain same-origin navigation.
+ */
+export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOrigin: string, load?: (path: string) => void): UctDesktop | null {
   if (!appOrigin || locationOrigin !== appOrigin) return null
+  const openPathListeners = new Set<(e: OpenPath) => void>()
+  ipc.on(CHANNELS.openPath, (_event, raw) => {
+    const path = toAppPath(raw)
+    if (!path) return
+    if (openPathListeners.size === 0) {
+      load?.(path)
+      return
+    }
+    for (const l of [...openPathListeners]) {
+      try {
+        l({ path })
+      } catch {
+        /* one listener never stops the rest */
+      }
+    }
+  })
   return {
     bridgeVersion: BRIDGE_VERSION,
     capabilities: [...CAPABILITIES],
@@ -138,6 +160,21 @@ export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOri
     getLakeIndex: (enc) => {
       const e = toLakeEnc(enc)
       return e ? ipc.invoke(CHANNELS.getLakeIndex, e).then((t) => (typeof t === 'string' && t ? t : null), () => null) : Promise.resolve(null)
+    },
+    setBadge: (count) => {
+      const n = toBadgeCount(count)
+      if (n !== null) ipc.send(CHANNELS.setBadge, n)
+    },
+    showNotification: (n) => {
+      const a = toAlertNotification(n)
+      return a ? ipc.invoke(CHANNELS.showNotification, a).then((r) => r === true, () => false) : Promise.resolve(false)
+    },
+    onOpenPath: (cb) => {
+      const l = (e: OpenPath) => cb(e)
+      openPathListeners.add(l)
+      return () => {
+        openPathListeners.delete(l)
+      }
     },
   }
 }
