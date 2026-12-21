@@ -2,7 +2,7 @@
 // test/surface.test.ts keeps this file and that JSON in step. No method here accepts a URL.
 
 export const BRIDGE_VERSION = 1
-export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror', 'lake-index'] as const
+export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror', 'lake-index', 'badge', 'alert-notify', 'quick-actions'] as const
 
 /** The only names the website may report (telemetry plan 5.1). Anything else is dropped, in the
  * preload AND in the main process. The shell turns them into enum-only telemetry events. */
@@ -24,6 +24,10 @@ export const CHANNELS = {
   // DT1 step 3: one symbol's lake index document from the app's own copy (src/main/lake-index.ts), or null
   getLakeIndex: 'uct:get-lake-index',
   restartToUpdate: 'uct:restart-to-update',
+  // 0.1.22 (phone parity): the taskbar badge, alert notifications, and a path the shell asks the page to open
+  setBadge: 'uct:set-badge',
+  showNotification: 'uct:show-notification',
+  openPath: 'uct:open-path',
   retry: 'uct:retry',
   barBack: 'uct:bar-back',
   // Title bar tabs (2026-12-13): only bar.html may send these, only the new-tab page may send newTabOpen.
@@ -59,6 +63,11 @@ export type AppUpdate = { version: string } | null
  * `at`: when statfs answered (ms since the epoch, the main process's clock). A cached answer repeats its `at`, so the
  * page's store can tell an old measure from a new one and never lets an old one reset what it has written since. */
 export type DiskSpace = { free: number; total: number; at: number } | null
+/** An alert notification the page asks the shell to show. `path`: where a click takes the page (shared/app-path.ts),
+ * or null to only bring the app forward. `tag`: one notification per tag, whichever tab asks first. */
+export type AlertNotification = { title: string; body: string; path: string | null; tag: string | null }
+/** What the shell hands a page that should open a path (a clicked notification, a Jump List task). */
+export type OpenPath = { path: string }
 export type { LakeAsk, LakePiece } from './lake-ask'
 import type { LakeAsk, LakePiece } from './lake-ask'
 
@@ -86,6 +95,13 @@ export interface UctDesktop {
    * app's own copy of the lake's bulk index, only while that copy was confirmed current within INDEX_FRESH_MS; else null.
    * Null in every production build until the mirror ships. */
   getLakeIndex(enc: string): Promise<string | null>
+  /** The unread alert count on the taskbar button (an overlay badge); 0 clears it. */
+  setBadge(count: number): void
+  /** Show an alert notification. True when shown now; false when this tag was already shown (another tab asked first)
+   * or the input is unusable. A click brings the app forward, from the tray too, and opens `path` in the asking page. */
+  showNotification(n: AlertNotification): Promise<boolean>
+  /** Called with { path } when the shell asks this page to open a path. While nothing listens, the page loads the path. */
+  onOpenPath(cb: (e: OpenPath) => void): Unsubscribe
 }
 
 const FEATURE_METHODS: Record<string, string[]> = {
@@ -97,6 +113,9 @@ const FEATURE_METHODS: Record<string, string[]> = {
   'disk-space': ['getDiskSpace'],
   'lake-mirror': ['getLakePiece'],
   'lake-index': ['getLakeIndex'],
+  badge: ['setBadge'],
+  'alert-notify': ['showNotification'],
+  'quick-actions': ['onOpenPath'],
 }
 
 /** True only when the bridge exists, lists the capability, and has the functions that back it. */
