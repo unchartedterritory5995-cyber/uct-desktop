@@ -26,7 +26,11 @@ import { autoUpdater as appUpdater } from 'electron-updater'
 import { createAppUpdateHub } from './app-update'
 import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
 import { openPathFromArgv } from '../shared/app-path'
-import { createAlertNotifier } from './alert-notifier'
+import { createAlertNotifier, runToast } from './alert-notifier'
+import {
+  ACTIVATION_WAIT_MS, createToastBook, createToastRouter, HANDOFF_WAIT_MS, launchedByToast, leaveHandoff, newToastTag,
+  parseActivation, takeHandoff, toastXml, type ToastEvent, type ToastTarget,
+} from './toast-activation'
 import { createAlertActionRunner } from './alert-actions'
 import { badgeBitmap, badgeDescription } from './badge'
 import { userTasks } from './jump-list'
@@ -45,8 +49,13 @@ import { loadRegisterRestart, registerOsRestart, restartedByWindows } from './os
 app.setAppUserModelId(APP_USER_MODEL_ID)
 registerShellScheme() // must run before the app is ready
 
+// Toast clicks after a restart (toast-activation.ts): where a second process leaves the click it was started for.
+const TOAST_HANDOFF_FILE = 'toast-handoff.json'
+const markerFsOf = () => ({ readFile: nodeStoreFs.readFile, writeFile: (f: string, d: string) => nodeStoreFs.writeFile(f, d), rm: (f: string) => rmSync(f, { force: true }) })
+
 if (!app.requestSingleInstanceLock()) {
-  app.quit()
+  if (launchedByToast(process.argv)) handOffToastAndQuit()
+  else app.quit()
 } else {
   // Black box: crash dumps stay on this PC (nothing is uploaded) and lifecycle events go to a capped,
   // scrubbed log, so an exit or crash leaves something to read. See event-log.ts.
@@ -170,9 +179,25 @@ if (!app.requestSingleInstanceLock()) {
   // Bring the desk forward and open `path` in the tab on screen (the page's router; the preload loads it when nothing
   // listens yet). Set once the main window exists.
   let openInApp: ((path: string | null) => void) | null = null
+  // Toasts that work after a restart (toast-activation.ts): a click in Action Center on a toast from an earlier run (or
+  // the one that started this process) runs like a click on a live toast. Every door goes through this router, which
+  // runs each click once, and holds them until the desk exists (ready()).
+  const toastLaunch = launchedByToast(process.argv)
+  let runToastTarget: ((t: ToastTarget, ev: ToastEvent) => void) | null = null
+  const toasts = createToastRouter({
+    book: createToastBook({ file: join(app.getPath('userData'), 'toasts.json'), fs: nodeStoreFs, now: () => Date.now() }),
+    run: (t, ev) => runToastTarget?.(t, ev),
+    openDesk: () => openInApp?.(null),
+    clock,
+    now: () => Date.now(),
+    takeHandoff: () => takeHandoff(markerFsOf(), join(app.getPath('userData'), TOAST_HANDOFF_FILE), Date.now()),
+    record: (f) => log.record('toast-activation', f),
+  })
   // A second launch (desktop icon, Start menu) opens the resident desk instantly. A second login-item
   // start (--hidden) must not pop a window, and a click before the app is ready is kept, not lost.
   app.on('second-instance', (_e, argv) => {
+    // A process Windows started for a toast click: it hands the click over (handOffToastAndQuit); open nothing here.
+    if (launchedByToast(argv)) return toasts.awaitHandoff()
     if (launchedHidden(argv)) return
     const path = openPathFromArgv(argv)
     if (openInApp) openInApp(path)
@@ -195,6 +220,16 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     launchTiming.mark('ready')
+    // Toast clicks Windows hands back (toast-activation.ts), first: Electron replays one that came before this call.
+    // Starting Electron's notification presenter registers the toast activator with Windows, so a click on an older
+    // toast reaches this process instead of starting another: at once when a click started us, a few seconds into a
+    // normal launch of an installed build. Never in a dev or proof run (Electron would point the Start Menu shortcut
+    // and the activator's registry entry at that exe; it still does once such a run shows a notification).
+    if (process.platform === 'win32') {
+      Notification.handleActivation((details) => void toasts.activate(parseActivation(details), 'windows'))
+      if (toastLaunch) Notification.isSupported()
+      else if (app.isPackaged && !debugRun) setTimeout(() => Notification.isSupported(), 3000)
+    }
     // Open the connection to the website (DNS, TCP, TLS) now, while the window is being built, so the
     // first page request does not pay for it (speed plan 4.2). Two sockets: the page and its first API call.
     if (!proofAb.includes('no-preconnect')) {
@@ -269,6 +304,42 @@ if (!app.requestSingleInstanceLock()) {
       liveNotes.add(note)
       if (liveNotes.size > 20) liveNotes.delete(liveNotes.values().next().value as Notification)
     }
+    // Every toast the shell shows (toast-activation.ts): a fresh tag, its target kept on disk, our own toast XML (so a
+    // body click names its toast after a restart too), and the live object's click and buttons through the router,
+    // which drops the copy Electron also hands to handleActivation.
+    const showToast = (
+      n: { title: string; body: string; buttons: string[]; target: ToastTarget },
+      onClick: () => void,
+      onButton?: (index: number) => void,
+    ) => {
+      if (!Notification.isSupported()) return
+      const tag = newToastTag(() => randomBytes(10).toString('hex'))
+      toasts.shown(tag, n.target)
+      const note = new Notification({
+        id: tag,
+        title: n.title,
+        body: n.body,
+        silent: true,
+        ...(process.platform === 'win32'
+          ? { toastXml: toastXml({ tag, title: n.title, body: n.body, buttons: n.buttons }) }
+          : n.buttons.length ? { actions: n.buttons.map((text) => ({ type: 'button' as const, text })) } : {}),
+      })
+      const done = () => liveNotes.delete(note)
+      note.on('click', () => {
+        done()
+        toasts.activate({ tag, event: { kind: 'click' } }, 'toast', onClick)
+      })
+      // A toast button, by its index (our XML's arguments are Electron's own, so this event still fires).
+      note.on('action', (details, legacyIndex) => {
+        done()
+        const raw = typeof details?.actionIndex === 'number' ? details.actionIndex : legacyIndex
+        const i = Number.isInteger(raw) ? raw : -1
+        toasts.activate({ tag, event: { kind: 'action', index: i } }, 'toast', () => (onButton ? onButton(i) : onClick()))
+      })
+      note.on('close', done)
+      holdNote(note)
+      note.show()
+    }
     // An alert's buttons (alert-actions.ts, phone parity): Dismiss and Snooze 1 hour are POSTed by the shell itself, on
     // the app's own session (the member's cookie and the app's user agent), so they work with every window in the tray.
     const runAlertAction = createAlertActionRunner({
@@ -284,18 +355,7 @@ if (!app.requestSingleInstanceLock()) {
         return { status: r.status, json }
       },
       open: (path) => openInApp?.(path),
-      notice: (n) => {
-        if (!Notification.isSupported()) return
-        const note = new Notification({ title: n.title, body: n.body, silent: true })
-        const done = () => liveNotes.delete(note)
-        note.on('click', () => {
-          done()
-          openInApp?.(n.path)
-        })
-        note.on('close', done)
-        holdNote(note)
-        note.show()
-      },
+      notice: (n) => showToast({ title: n.title, body: n.body, buttons: [], target: { path: n.path, actions: null } }, () => openInApp?.(n.path)),
       setBadge: (n) => {
         if (n === badgeCount) return
         badgeCount = n
@@ -303,33 +363,14 @@ if (!app.requestSingleInstanceLock()) {
       },
       record: (action, outcome) => log.record('alert-action', { action, outcome }),
     })
-    const notifier = createAlertNotifier({
-      show: (n, onClick, onButton) => {
-        if (!Notification.isSupported()) return
-        const note = new Notification({
-          title: n.title,
-          body: n.body,
-          silent: true,
-          ...(n.buttons.length ? { actions: n.buttons.map((text) => ({ type: 'button' as const, text })) } : {}),
-        })
-        const done = () => liveNotes.delete(note)
-        note.on('click', () => {
-          done()
-          onClick()
-        })
-        // Windows toast buttons (Electron builds <actions> in the toast XML): which button, by its index.
-        note.on('action', (details, legacyIndex) => {
-          done()
-          const i = typeof details?.actionIndex === 'number' ? details.actionIndex : legacyIndex
-          onButton(i)
-        })
-        note.on('close', done)
-        holdNote(note)
-        note.show()
-      },
-      open: (path) => openInApp?.(path),
-      act: (action, actions) => void runAlertAction(action, actions),
-    })
+    // What a toast's click and buttons do (alert-notifier.ts runToast): the same for a live toast and for one Windows
+    // hands back after a restart.
+    const toastRun = {
+      open: (path: string | null) => openInApp?.(path),
+      act: (action: Parameters<typeof runAlertAction>[0], actions: Parameters<typeof runAlertAction>[1]) => void runAlertAction(action, actions),
+    }
+    runToastTarget = (t, ev) => runToast(t, ev, toastRun)
+    const notifier = createAlertNotifier({ show: (n, onClick, onButton) => showToast(n, onClick, onButton), ...toastRun })
     registerBridgeHandlers(ipcMain, {
       origin: ORIGIN,
       getInfo: () => ({ appVersion: app.getVersion(), platform: process.platform }),
@@ -427,7 +468,8 @@ if (!app.requestSingleInstanceLock()) {
     const hiddenMarker = join(app.getPath('userData'), 'relaunch-hidden.json')
     const markerFs = { readFile: nodeStoreFs.readFile, writeFile: (f: string, d: string) => nodeStoreFs.writeFile(f, d), rm: (f: string) => rmSync(f, { force: true }) }
     const relaunchHidden = takeHiddenMarker(markerFs, hiddenMarker, Date.now())
-    const startHidden = trayOn && (launchedHidden(process.argv) || relaunchHidden) && !openWhenReady && !coldOpenPath
+    // A launch by a toast click starts in the tray: its click (or View chart) opens the desk, a Dismiss or Snooze does not.
+    const startHidden = trayOn && (launchedHidden(process.argv) || relaunchHidden || toastLaunch) && !openWhenReady && !coldOpenPath
     // Reopen on the member's last page (last-page.ts): what they expect, and on "/" the site waits for
     // the sign-in check before it starts fetching the page's code.
     const lastPage = createLastPage({ file: join(app.getPath('userData'), 'last-page.json'), fs: nodeStoreFs, origin: ORIGIN })
@@ -563,6 +605,15 @@ if (!app.requestSingleInstanceLock()) {
     }
     } // trayOn
     if (openWhenReady) focusExistingWindow(win)
+    // The desk exists: run the toast clicks that came first (the one that started this process, usually). Started by a
+    // click that never arrives: the member still clicked something of ours, so a hidden desk opens.
+    toasts.ready()
+    if (toastLaunch) {
+      log.record('launch-by-toast')
+      toasts.expectFirst(ACTIVATION_WAIT_MS, () => {
+        if (!residency || residency.isHidden()) openInApp?.(null)
+      })
+    }
     // The first time the window closes to the tray, say so once: the app is still running and alerts still come.
     function trayHintOnce(): void {
       const file = join(app.getPath('userData'), 'tray-hint.json')
@@ -571,15 +622,12 @@ if (!app.requestSingleInstanceLock()) {
         return
       } catch { /* not shown yet */ }
       try { nodeStoreFs.writeFile(file, JSON.stringify({ at: Date.now() })) } catch { /* shown again next time: harmless */ }
-      if (!Notification.isSupported()) return
-      const note = new Notification({
+      showToast({
         title: 'UCT Intelligence is still running',
         body: 'Your alerts keep coming while the window is closed. To quit, right-click the UCT icon in the taskbar tray.',
-        silent: true,
-      })
-      note.on('click', () => residency?.open())
-      holdNote(note)
-      note.show()
+        buttons: [],
+        target: { path: null, actions: null },
+      }, () => residency?.open())
     }
 
     win.on('close', (event) => {
@@ -767,5 +815,20 @@ if (!app.requestSingleInstanceLock()) {
       for (const r of recoveries) r.dispose()
       residency?.dispose()
     })
+  })
+}
+
+// Windows started this process for a toast click while UCT was already running (it does when the running app has not
+// registered the toast activator yet): take the click, leave it for the running app, quit. Never shows anything.
+// Defined down here so nothing above the engine flags (applied before ready) waits for ready.
+function handOffToastAndQuit(): void {
+  void app.whenReady().then(() => {
+    const giveUp = setTimeout(() => app.quit(), HANDOFF_WAIT_MS)
+    Notification.handleActivation((details) => {
+      clearTimeout(giveUp)
+      leaveHandoff(markerFsOf(), join(app.getPath('userData'), TOAST_HANDOFF_FILE), details, Date.now())
+      app.quit()
+    })
+    Notification.isSupported() // starts Electron's notification presenter, which registers the activator Windows waits on
   })
 }

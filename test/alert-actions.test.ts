@@ -232,8 +232,8 @@ describe('the wiring (index.ts)', () => {
   const src = readFileSync(join(__dirname, '..', 'src', 'main', 'index.ts'), 'utf8')
   it('the toast gets Electron button actions and listens for them', () => {
     expect(src).toMatch(/actions: n\.buttons\.map\(\(text\) => \(\{ type: 'button' as const, text \}\)\)/)
-    expect(src).toMatch(/note\.on\('action', \(details, legacyIndex\) => \{[\s\S]{0,200}onButton\(i\)/)
-    expect(src).toMatch(/act: \(action, actions\) => void runAlertAction\(action, actions\)/)
+    expect(src).toMatch(/note\.on\('action', \(details, legacyIndex\) => \{[\s\S]{0,400}onButton\(i\)/)
+    expect(src).toMatch(/act: \(action: [^)]*\) => void runAlertAction\(action, actions\)/)
   })
   it('the shell posts on the app\'s own session with the member\'s cookie', () => {
     expect(src).toMatch(/session\.fromPartition\(PARTITION\)\.fetch\(`\$\{ORIGIN\}\$\{path\}`, \{[\s\S]{0,200}credentials: 'include'/)
