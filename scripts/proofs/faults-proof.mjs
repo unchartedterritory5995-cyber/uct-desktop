@@ -149,7 +149,7 @@ try {
         const body = await s.send('Fetch.getResponseBody', { requestId: m.params.requestId })
         const text = body.base64Encoded ? Buffer.from(body.body, 'base64').toString('utf8') : body.body
         const j = JSON.parse(text)
-        j.build_id = 'fault-test-new-build'
+        j.build_id = 'assets/fault-test-new-build.js' // /build.json is only believed when it names an entry bundle
         rewritten++
         await s.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: m.params.responseStatusCode || 200,
           responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(j)).toString('base64') })
@@ -157,11 +157,13 @@ try {
         await s.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {})
       }
     })
-    await s.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/health*', requestStage: 'Response' }] })
+    // The page asks /build.json first and /api/health only as its fallback (UCT-Dashboard app/src/lib/buildVersion.js), so
+    // rewriting health alone changed nothing and this row failed with "0 health answers rewritten".
+    await s.send('Fetch.enable', { patterns: ['*/build.json*', '*/api/health*'].map((urlPattern) => ({ urlPattern, requestStage: 'Response' })) })
     const ms = await waitTrue(`!!document.querySelector('[data-testid="update-ready-toast"]')`, 12.5 * 60_000)
     await s.send('Fetch.disable').catch(() => {})
     row('F-deploy', ms != null && navigations === navBefore,
-      ms == null ? `no update notice within 12.5 min (${rewritten} health answers rewritten)` : `notice shown ${Math.round(ms / 1000)} s after the server began reporting a new build; page reloads under the member ${navigations - navBefore}`)
+      ms == null ? `no update notice within 12.5 min (${rewritten} build answers rewritten)` : `notice shown ${Math.round(ms / 1000)} s after the server began reporting a new build; page reloads under the member ${navigations - navBefore}`)
   }
 
   if (wanted('F-session')) {
