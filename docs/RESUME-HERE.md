@@ -2,6 +2,26 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
+## Notification buttons, 0.1.23 candidate (2026-12-22, Lane W; NOT released)
+
+- **What:** an alert toast now carries the phone apps' buttons (uct-ios #14, roadmap X10): **View chart** and
+  **Dismiss** on an alert about one ticker, plus **Snooze 1 hour** on an indicator alert. Same words, order and rules.
+  Capability `notification-actions` (no method, like the phones). Website half: UCT-Dashboard serves each bell row's
+  `actions` (the server's `app_alert_actions.describe`) and AlertBell passes it to `showNotification`; an older shell
+  drops it, so the site needs no version check.
+- **How:** `src/main/alert-actions.ts` (rules, Electron-free; `test/alert-actions.test.ts`, 9 mutants killed). The
+  toast uses Electron's `actions` (Electron 45 writes `<actions>` into the Windows toast XML: checked in the
+  notification database on this PC, three `activationType="foreground"` buttons). View chart opens the chart in the tab
+  on screen. Dismiss / Snooze are POSTed by the SHELL to `/api/alerts/action` (the cookie twin of the phones'
+  `/api/app/alerts/action`, the same `perform()`) on the app's own session (`session.fetch`, `credentials: 'include'`:
+  verified to carry the session cookie and the app UA), so they work with every window in the tray. Success: the
+  taskbar badge takes the server's `unread`. A failed Snooze shows "Snooze didn't go through"; a failed Dismiss is silent.
+  Event log: `alert-action {action, outcome}`.
+- **Limits:** a toast's buttons work while the app runs and the toast is one of the last 20 held (as clicks today);
+  after Quit, Windows' Action Center keeps the toast but its buttons do nothing (`Notification.handleActivation` could
+  catch them; not wired).
+- **Release:** needs the installer (`node scripts/release.mjs publish`, owner runs it).
+
 ## Phone parity, 0.1.22 (2026-12-21, Lane D; published, see the end of this section)
 
 - **What (branch `feat/desktop-parity-notify`):** capabilities `badge` (taskbar overlay + tray tooltip, `src/main/badge.ts`),

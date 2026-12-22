@@ -27,6 +27,7 @@ import { createAppUpdateHub } from './app-update'
 import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
 import { openPathFromArgv } from '../shared/app-path'
 import { createAlertNotifier } from './alert-notifier'
+import { createAlertActionRunner } from './alert-actions'
 import { badgeBitmap, badgeDescription } from './badge'
 import { userTasks } from './jump-list'
 import { leaveHiddenMarker, takeHiddenMarker } from './hidden-relaunch'
@@ -264,21 +265,70 @@ if (!app.requestSingleInstanceLock()) {
     // Alert notifications (alert-notifier.ts). Electron drops a click on a notification it has garbage-collected, so
     // each one is held until it is clicked or closed (at most the last 20).
     const liveNotes = new Set<Notification>()
-    const notifier = createAlertNotifier({
-      show: (n, onClick) => {
+    const holdNote = (note: Notification) => {
+      liveNotes.add(note)
+      if (liveNotes.size > 20) liveNotes.delete(liveNotes.values().next().value as Notification)
+    }
+    // An alert's buttons (alert-actions.ts, phone parity): Dismiss and Snooze 1 hour are POSTed by the shell itself, on
+    // the app's own session (the member's cookie and the app's user agent), so they work with every window in the tray.
+    const runAlertAction = createAlertActionRunner({
+      post: async (path, body) => {
+        const r = await session.fromPartition(PARTITION).fetch(`${ORIGIN}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          credentials: 'include',
+        })
+        let json: unknown = null
+        try { json = await r.json() } catch { /* not JSON: a failure */ }
+        return { status: r.status, json }
+      },
+      open: (path) => openInApp?.(path),
+      notice: (n) => {
         if (!Notification.isSupported()) return
         const note = new Notification({ title: n.title, body: n.body, silent: true })
         const done = () => liveNotes.delete(note)
         note.on('click', () => {
           done()
-          onClick()
+          openInApp?.(n.path)
         })
         note.on('close', done)
-        liveNotes.add(note)
-        if (liveNotes.size > 20) liveNotes.delete(liveNotes.values().next().value as Notification)
+        holdNote(note)
+        note.show()
+      },
+      setBadge: (n) => {
+        if (n === badgeCount) return
+        badgeCount = n
+        drawBadge()
+      },
+      record: (action, outcome) => log.record('alert-action', { action, outcome }),
+    })
+    const notifier = createAlertNotifier({
+      show: (n, onClick, onButton) => {
+        if (!Notification.isSupported()) return
+        const note = new Notification({
+          title: n.title,
+          body: n.body,
+          silent: true,
+          ...(n.buttons.length ? { actions: n.buttons.map((text) => ({ type: 'button' as const, text })) } : {}),
+        })
+        const done = () => liveNotes.delete(note)
+        note.on('click', () => {
+          done()
+          onClick()
+        })
+        // Windows toast buttons (Electron builds <actions> in the toast XML): which button, by its index.
+        note.on('action', (details, legacyIndex) => {
+          done()
+          const i = typeof details?.actionIndex === 'number' ? details.actionIndex : legacyIndex
+          onButton(i)
+        })
+        note.on('close', done)
+        holdNote(note)
         note.show()
       },
       open: (path) => openInApp?.(path),
+      act: (action, actions) => void runAlertAction(action, actions),
     })
     registerBridgeHandlers(ipcMain, {
       origin: ORIGIN,
@@ -528,7 +578,7 @@ if (!app.requestSingleInstanceLock()) {
         silent: true,
       })
       note.on('click', () => residency?.open())
-      liveNotes.add(note)
+      holdNote(note)
       note.show()
     }
 
