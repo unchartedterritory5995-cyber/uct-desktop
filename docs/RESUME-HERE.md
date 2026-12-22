@@ -2,7 +2,41 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
-## Notification buttons, 0.1.23 candidate (2026-12-22, Lane W; NOT released)
+## Toast clicks after Quit, 0.1.24 candidate (2026-12-22, Lane W2; NOT released)
+
+- **What:** a click on one of our toasts in Windows' Action Center (the body, View chart, Snooze 1 hour, Dismiss) now
+  works after the member quit UCT, and on every toast still there (before: only while the app ran, and only the last
+  20). A click that starts the app starts it in the tray: the body and View chart open the desk on the page; Dismiss
+  and Snooze run on the member's cookie and the desk stays in the tray (like the phones' background buttons). No new
+  bridge capability, no website change.
+- **How:** `src/main/toast-activation.ts` (Electron-free; `test/toast-activation.test.ts`, 12 mutants killed). Electron
+  45.2.3 already registers a COM toast activator (CLSID on the Start Menu shortcut next to the AUMID, and
+  `HKCU\Software\Classes\CLSID\{...}\LocalServer32` = the exe; on this PC `{05FF1023-...}` -> the installed exe).
+  Windows starts the exe with `-Embedding` for a click and `Notification.handleActivation` gets the toast's arguments.
+  Each toast now gets its own tag (`uct` + 20 hex) and our own toast XML (`toastXml`: Electron's look plus
+  `launch="type=click&tag=..."`, because Electron's generated toast has no `launch` and a body click after a restart
+  could not name its toast). Its target (page, alert buttons) goes in `userData\toasts.json` (200 toasts, 7 days). One
+  router takes every door (the live toast's events, `handleActivation`, a second process's handoff) and runs each
+  click once (Electron hands a live toast's button to both). The rule a click runs is `alert-notifier.ts runToast`.
+- **Second process:** if Windows starts a new process for a click while UCT runs (the running app registers the
+  activator 3 s into a normal launch; a click in that window), the new process loses the single-instance lock, takes
+  the click, leaves it in `userData\toast-handoff.json` and quits; the running app's `second-instance` sees `-embedding`
+  and takes it (8 s; nothing comes: the desk comes forward).
+- **Checked with the real Electron 45.2.3 and Windows COM** (a probe app under its own AUMID, the activation sent by
+  `CoCreateInstance` + `INotificationActivationCallback::Activate`, which is what Windows does on a click): the toast
+  XML is accepted and shown; cold start = `-Embedding` + the exact arguments in ~130 ms; a running app gets the click in
+  process; an app that had not registered yet gets a second process whose handoff works. Not checked: a real mouse
+  click in Action Center (see the owner check below).
+- **Owner check after 0.1.24 installs:** trigger an alert, let its toast go to Action Center, right-click the tray
+  icon -> Quit, then in Action Center (Win+N) click (1) the toast's body: UCT opens on the alert's page; (2) on another
+  alert's toast, Dismiss: UCT starts in the tray only and the alert is read in the bell; (3) Snooze 1 hour on an
+  indicator alert: same, and the alert stays quiet for an hour. Black box: `launch-by-toast`, `toast-activation
+  {source: windows, known: true}`, `alert-action {...}`.
+- ⛔ An unpacked/proof run that shows a notification also repoints the activator's `LocalServer32` (not only the
+  shortcut) at its exe; a later toast click would start that build. The existing fix (run the installed exe once)
+  rewrites both. Dev and proof runs never start the presenter early (only `app.isPackaged && !debugRun`).
+
+## Notification buttons, 0.1.23 (2026-12-22, Lane W)
 
 - **What:** an alert toast now carries the phone apps' buttons (uct-ios #14, roadmap X10): **View chart** and
   **Dismiss** on an alert about one ticker, plus **Snooze 1 hour** on an indicator alert. Same words, order and rules.
@@ -17,9 +51,8 @@ Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a r
   verified to carry the session cookie and the app UA), so they work with every window in the tray. Success: the
   taskbar badge takes the server's `unread`. A failed Snooze shows "Snooze didn't go through"; a failed Dismiss is silent.
   Event log: `alert-action {action, outcome}`.
-- **Limits:** a toast's buttons work while the app runs and the toast is one of the last 20 held (as clicks today);
-  after Quit, Windows' Action Center keeps the toast but its buttons do nothing (`Notification.handleActivation` could
-  catch them; not wired).
+- **Limits (fixed in 0.1.24, above):** a toast's buttons worked only while the app ran and the toast was one of the
+  last 20 held; after Quit, Action Center kept the toast but its buttons did nothing.
 - **Release:** needs the installer (`node scripts/release.mjs publish`, owner runs it).
 
 ## Phone parity, 0.1.22 (2026-12-21, Lane D; published, see the end of this section)
