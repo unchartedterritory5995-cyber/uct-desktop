@@ -1,6 +1,7 @@
 import { CHANNELS, SITE_EVENTS, type AlertNotification, type AppUpdate, type DesktopInfo, type DiskSpace, type LakeAsk, type LakePiece, type SiteEvent } from '../../shared/contract'
 import { toLakeAsk, toLakeEnc } from '../../shared/lake-ask'
 import { toAlertNotification, toBadgeCount } from '../../shared/notify-shape'
+import { toRecentSymbols } from '../../shared/deep-links'
 import { assertTrustedSender, type SenderEventLike } from './sender'
 
 export interface IpcMainLike {
@@ -29,6 +30,8 @@ export interface BridgeDeps {
   setBadge?(count: number): void
   /** Show an alert notification for the page that asked (`sender`: its web contents id). True when shown now. */
   showNotification?(n: AlertNotification, sender: number): boolean
+  /** The page's recently viewed tickers (already checked: tickers only, at most six; [] = forget them). */
+  setRecentSymbols?(symbols: string[]): void
 }
 
 type WithSender = { sender?: { id?: unknown } }
@@ -94,6 +97,16 @@ export function registerBridgeHandlers(ipc: IpcMainLike, deps: BridgeDeps): void
     }
     const n = toBadgeCount(raw)
     if (n !== null) deps.setBadge?.(n)
+  })
+  ipc.on(CHANNELS.setRecentSymbols, (event, raw) => {
+    try {
+      assertTrustedSender(event, deps.origin)
+    } catch {
+      return
+    }
+    // checked again here: the preload is not the only thing that can send on this channel
+    const list = toRecentSymbols(raw)
+    if (list) deps.setRecentSymbols?.(list)
   })
   ipc.handle(CHANNELS.showNotification, (event, raw) => {
     assertTrustedSender(event, deps.origin)

@@ -37,7 +37,7 @@ import {
 } from './toast-activation'
 import { createAlertActionRunner } from './alert-actions'
 import { badgeBitmap, badgeDescription } from './badge'
-import { userTasks } from './jump-list'
+import { createRecentStore, jumpList } from './jump-list'
 import { leaveHiddenMarker, takeHiddenMarker } from './hidden-relaunch'
 import { withAppMarker } from './user-agent'
 import { rmSync } from 'node:fs'
@@ -265,9 +265,27 @@ if (!app.requestSingleInstanceLock()) {
       const ses0 = session.fromPartition(PARTITION)
       ses0.setUserAgent(withAppMarker(ses0.getUserAgent(), app.getVersion()))
     } catch { /* best effort: the server still knows Electron's own marker */ }
-    // The Jump List: the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
-    if (process.platform === 'win32' && app.isPackaged) {
-      try { app.setUserTasks(userTasks(process.execPath)) } catch { /* decoration */ }
+    // The Jump List: "Recent tickers" (the site's, capability `recent-symbols`; kept in userData so a launch draws them
+    // at once) above the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
+    const recentStore = createRecentStore(join(app.getPath('userData'), 'recent-symbols.json'), nodeStoreFs)
+    const drawJumpList = (): void => {
+      if (process.platform !== 'win32' || !app.isPackaged) return
+      try {
+        const removed = app.getJumpListSettings().removedItems.map((i) => i.args ?? '')
+        const result = app.setJumpList(jumpList(process.execPath, recentStore.get(), removed))
+        if (result !== 'ok') {
+          log.record('jump-list', { result })
+          app.setJumpList(jumpList(process.execPath, [], removed)) // the tasks alone, whatever Windows refused
+        }
+      } catch { /* decoration */ }
+    }
+    drawJumpList()
+    // One redraw per burst of symbol switches; [] (sign-out) at once.
+    let jumpTimer: NodeJS.Timeout | undefined
+    const setRecentSymbols = (list: string[]): void => {
+      if (!recentStore.set(list)) return
+      clearTimeout(jumpTimer)
+      jumpTimer = setTimeout(drawJumpList, list.length ? 1000 : 0)
     }
     // `uct://` links (shared/deep-links.ts): the installer registers the scheme (package.json build.protocols, removed by
     // the uninstaller); the installed app registers it again at launch, so it points at this exe after an update or a
@@ -417,6 +435,7 @@ if (!app.requestSingleInstanceLock()) {
         drawBadge()
       },
       showNotification: (n) => notifier.notify(n),
+      setRecentSymbols,
       // the website's device store keeps a floor of this volume free (its own storage lives in userData)
       getDiskSpace: diskSpace,
       ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask), getLakeIndex: (enc) => lakeMirror.readIndex(enc) } : {}),
@@ -839,6 +858,7 @@ if (!app.requestSingleInstanceLock()) {
                         // the history lake copy (DT1) is app data too: removed whether or not this build runs the mirror
                         await (lakeMirror ? lakeMirror.reset() : clearLakeDir(join(app.getPath('userData'), 'lake')))
                         consent.clear() // a denied microphone is asked about again
+                        if (cookies) setRecentSymbols([]) // signed out: the Jump List forgets the member's tickers
                       },
                       loadSite: () => created.guard.retry(),
                     },

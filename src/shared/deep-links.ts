@@ -89,3 +89,19 @@ export function launchTarget(argv: readonly string[]): { path: string | null; li
   const path = pathFromDeepLink(raw)
   return { path, link: path ? 'ok' : 'refused' }
 }
+
+/** The most tickers the Jump List's "Recent tickers" shows. */
+export const MAX_RECENT = 6
+
+/** The page's recently viewed tickers (capability `recent-symbols`), newest first: each a ticker under the phones' rule,
+ *  no repeats, at most MAX_RECENT (the rest dropped). [] = forget them (sign-out). null for anything but a list. */
+export function toRecentSymbols(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > 50) return null
+  const out: string[] = []
+  for (const r of raw) {
+    const s = cleanSymbol(r)
+    if (s && !out.includes(s)) out.push(s)
+    if (out.length === MAX_RECENT) break
+  }
+  return out
+}

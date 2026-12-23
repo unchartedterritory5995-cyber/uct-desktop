@@ -1,5 +1,6 @@
 import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, type DeskVisibility, type DesktopInfo, type DiskSpace, type LakePiece, type OpenPath, type UctDesktop, type Unsubscribe, type WindowState } from '../shared/contract'
 import { toAppPath } from '../shared/app-path'
+import { toRecentSymbols } from '../shared/deep-links'
 import { toAlertNotification, toBadgeCount } from '../shared/notify-shape'
 import { toLakeAsk, toLakeEnc } from '../shared/lake-ask'
 import { pageKeyAction, type KeyPress } from '../shared/page-keys'
@@ -208,6 +209,11 @@ export function buildBridge(ipc: IpcRendererLike, locationOrigin: string, appOri
     showNotification: (n) => {
       const a = toAlertNotification(n)
       return a ? ipc.invoke(CHANNELS.showNotification, a).then((r) => r === true, () => false) : Promise.resolve(false)
+    },
+    // only tickers cross (the main process checks them again)
+    setRecentSymbols: (symbols) => {
+      const list = toRecentSymbols(symbols)
+      if (list) ipc.send(CHANNELS.setRecentSymbols, list)
     },
     onOpenPath: (cb) => {
       const l = (e: OpenPath) => cb(e)
