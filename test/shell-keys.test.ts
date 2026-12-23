@@ -87,7 +87,8 @@ describe('the Keyboard shortcuts list', () => {
     for (const r of rows.filter((x) => x.action)) {
       for (const p of [r.press, ...(r.also ?? [])]) {
         const press = down(p.key, p)
-        if (r.action === 'zoom') expect(zoomAction({ type: 'keyDown', key: press.key, control: !!press.control, alt: !!press.alt, meta: false }), r.keys).not.toBeNull()
+        if (r.action === 'global-search') expect(shellKeyAction(press), r.keys).toBeNull() // Windows' key, not a page key (global-hotkey.test.ts)
+        else if (r.action === 'zoom') expect(zoomAction({ type: 'keyDown', key: press.key, control: !!press.control, alt: !!press.alt, meta: false }), r.keys).not.toBeNull()
         else expect(shellKeyAction(press)?.action, `${r.keys}: ${p.key}`).toBe(r.action)
       }
     }

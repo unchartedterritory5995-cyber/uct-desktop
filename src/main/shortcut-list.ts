@@ -21,7 +21,7 @@ export interface ShortcutRow {
   keys: string
   label: string
   /** App rows: what keys.ts must answer for `press` ('zoom': what zoom.ts answers). */
-  action?: ShellKey['action'] | 'zoom'
+  action?: ShellKey['action'] | 'zoom' | 'global-search'
   /** Website rows: the registry declaration id that must answer `press`. */
   site?: string
   press: SamplePress
@@ -61,6 +61,13 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = Object.freeze([
       { keys: 'Shift+Enter  or  Shift+F3', label: 'Previous match', action: 'find-prev', press: { key: 'F3', shift: true } },
       { keys: 'Ctrl+=  /  Ctrl+-  /  Ctrl+0', label: 'Zoom in, out, back to 100%', action: 'zoom', press: ctrl('='), also: [ctrl('-'), ctrl('0')] },
       { keys: 'Ctrl+/', label: 'This list', action: 'shortcuts', press: ctrl('/') },
+    ],
+  },
+  {
+    title: 'From any app',
+    note: 'Off until you turn it on in the Help menu or the tray menu.',
+    rows: [
+      { keys: 'Ctrl+Alt+U', label: 'Bring UCT forward and open search', action: 'global-search', press: ctrl('u', { alt: true }) },
     ],
   },
   {

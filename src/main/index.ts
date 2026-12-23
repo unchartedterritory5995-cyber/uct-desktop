@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, session, Tray, webContents } from 'electron'
+import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, session, Tray, webContents } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { release } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import { buildDiagnostics } from './diagnostics'
 import { createEventLog } from './event-log'
 import { applyEngineFlags, ENGINE_FLAGS_ENV, KEEP_RENDERER_ENV, resolveEngineFlags } from './engine-flags'
 import { createDeskVisibilityReporter } from './desk-visibility'
-import { buildMenuTemplate, crashReportsItem, performReset, resetStorages } from './menu'
+import { buildMenuTemplate, crashReportsItem, globalHotkeyItem, performReset, resetStorages } from './menu'
 import { installPolicy } from './policy/install'
 import { createQuitController, focusExistingWindow } from './quit'
 import { createRecovery, type RecoverableWindow } from './recovery'
@@ -29,6 +29,7 @@ import { autoUpdater as appUpdater } from 'electron-updater'
 import { createAppUpdateHub } from './app-update'
 import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
 import { DEEP_LINK_SCHEME, launchTarget } from '../shared/deep-links'
+import { createGlobalHotkey, createHotkeyPrefs, GLOBAL_HOTKEY_LABEL, GLOBAL_HOTKEY_MENU_LABEL, searchPathHere } from './global-hotkey'
 import { createAlertNotifier, runToast } from './alert-notifier'
 import {
   ACTIVATION_WAIT_MS, createToastBook, createToastRouter, HANDOFF_WAIT_MS, launchedByToast, leaveHandoff, newToastTag,
@@ -590,6 +591,21 @@ if (!app.requestSingleInstanceLock()) {
       const site = created.site
       if (site && !site.isDestroyed()) site.send(CHANNELS.openPath, path)
     }
+    // The global shortcut (global-hotkey.ts): off unless the member turned it on; Ctrl+Alt+U from any app brings the
+    // desk forward and opens search over the page on screen. Given back to Windows at quit.
+    const hotkey = createGlobalHotkey({
+      shortcuts: globalShortcut,
+      prefs: createHotkeyPrefs(join(app.getPath('userData'), 'global-hotkey.json'), nodeStoreFs),
+      onPress: () => openInApp?.(searchPathHere(created.site?.getURL(), ORIGIN)),
+      onTaken: () => void dialog.showMessageBox({ type: 'info', message: `${GLOBAL_HOTKEY_LABEL} is already used by another app`, detail: 'UCT left it alone. Close the other app (or change its shortcut), then turn this on again.' }),
+      record: (e, f) => log.record(e, f),
+    })
+    hotkey.start()
+    app.once('will-quit', () => hotkey.release())
+    const setHotkey = (on: boolean): void => {
+      hotkey.set(on)
+      setAppMenu()
+    }
     let resetting = false
     main = win
     const quitApp = () => {
@@ -650,6 +666,7 @@ if (!app.requestSingleInstanceLock()) {
           },
         },
         crashReportsItem({ checked: crashPrefs.allows(), set: (on) => (setCrashReports(on), setAppMenu()) }),
+        globalHotkeyItem({ checked: hotkey.active(), set: setHotkey }),
         { label: 'Keyboard shortcuts', click: () => openShortcutsWindow(win) },
         { type: 'separator' },
         { label: 'Quit', click: quitApp },
@@ -791,6 +808,7 @@ if (!app.requestSingleInstanceLock()) {
           onQuit: quitApp,
           onShortcuts: () => openShortcutsWindow(win),
           crashReports: { checked: crashPrefs.allows(), set: setCrashReports },
+          globalHotkey: { checked: hotkey.active(), set: setHotkey },
           onAbout: () => void dialog.showMessageBox(win, { type: 'info', message: 'UCT Intelligence', detail: `Version ${app.getVersion()}` }),
           onCopyDiagnostics: () => {
             void Promise.all([ses.getCacheSize(), lakeMirror ? lakeMirror.summary().catch(() => null) : Promise.resolve(null)]).then(([cacheBytes, lake]) => {
