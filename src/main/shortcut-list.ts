@@ -71,6 +71,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = Object.freeze([
       { keys: '/', label: 'Search (when the page does not use / itself)', site: 'app.search', press: { key: '/', code: 'Slash' } },
       { keys: '`', label: 'UCT Terminal', site: 'terminal.focus', press: { key: '`', code: 'Backquote' } },
       { keys: 'Ctrl+Shift+V', label: 'Talk to UCT (voice)', site: 'voice.talk', press: ctrl('V', { shift: true, code: 'KeyV' }) },
+      { keys: 'Ctrl+Shift+X', label: 'Train Me: teach UCT a preference or correction (voice)', site: 'voice.trainMe', press: ctrl('X', { shift: true, code: 'KeyX' }) },
       { keys: 'Esc', label: 'Close the palette', site: 'palette.close', press: { key: 'Escape', code: 'Escape' } },
     ],
   },
