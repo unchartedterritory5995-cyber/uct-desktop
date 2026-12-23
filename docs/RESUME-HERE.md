@@ -2,6 +2,30 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
+## uct:// links, Jump List recent tickers, global shortcut, 0.1.25 candidate (2026-12-23, Lane DK; NOT released)
+
+- **`uct://` links (#37):** `uct://ticker/NVDA`, `uct://alerts`, `uct://today`, `uct://search`, `uct://charts`,
+  `uct://morning-wire` open the app on that page (the running app routes in place through `onOpenPath`; a cold start
+  opens it as the first page). ONE table, `src/shared/deep-links.ts` (the phones' `UCTAppLinks` paths); the Jump List
+  reads its paths from it. A link never loads a URL: one route of the table or refused whole (the desk still comes
+  forward). Registered by the installer (`build.protocols`, removed on uninstall) and by an installed app at launch
+  (never a dev/proof run). CI: `scripts/check-site-links.mjs` checks every `qa=`, the chart param and each page against
+  the website's master. Black box `deep-link {outcome, start}`.
+- **Jump List "Recent tickers" (#39, website half UCT-Dashboard `lane-dk/desktop-recent-symbols`):** capability
+  `recent-symbols` (`setRecentSymbols`). The site counts a ticker the Charts board shows for 1.5 s
+  (lib/desktopRecents.js from ChartsTitleSync) and sends the last six through `setQuickActionSymbols` (the phones'
+  call); sign-out sends `[]`. Shell: `jump-list.ts` (`jumpList`, `createRecentStore`, `userData/recent-symbols.json`),
+  tasks Search, Alerts, Today, Morning Wire, Charts. Black box `jump-list {result}` when Windows refuses a list.
+- **Global shortcut (#38):** `src/main/global-hotkey.ts`. Ctrl+Alt+U, OFF by default (Help menu + tray checkbox,
+  `userData/global-hotkey.json`): brings the desk forward and opens the palette over the page on screen (its path +
+  `qa=search`). A key held by another app is never taken (turning it on fails and says so). Released when turned off
+  and at `will-quit`. A row of the shortcuts list ("From any app"), so `check-site-shortcuts.mjs` holds it against the
+  website's keys.
+- **Taskbar badge:** already there since 0.1.22 (`badge.ts`, the bell's unread count; 0 clears it).
+- **Owner checks after 0.1.25 installs:** Win+R `uct://ticker/NVDA` opens NVDA's chart; open two tickers on Charts
+  (2 s each), right-click the taskbar button: "Recent tickers" lists them, a click opens the chart, sign-out removes
+  them; tick Help > "Ctrl+Alt+U opens UCT search", press it in Notepad: UCT comes forward with the palette open.
+
 ## Shell polish (reload, find, shortcuts list, crash uploads), 0.1.24 candidate (2026-12-22, Lane D3; NOT released)
 
 - **Keys (one table, `src/main/windows/keys.ts`, built on `src/shared/page-keys.ts`):** F5 / Ctrl+R reload the tab
