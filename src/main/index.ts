@@ -28,7 +28,7 @@ import { createTelemetry, netCode, reasonCode } from './telemetry'
 import { autoUpdater as appUpdater } from 'electron-updater'
 import { createAppUpdateHub } from './app-update'
 import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
-import { openPathFromArgv } from '../shared/app-path'
+import { DEEP_LINK_SCHEME, launchTarget } from '../shared/deep-links'
 import { createAlertNotifier, runToast } from './alert-notifier'
 import {
   ACTIVATION_WAIT_MS, createToastBook, createToastRouter, HANDOFF_WAIT_MS, launchedByToast, leaveHandoff, newToastTag,
@@ -218,7 +218,10 @@ if (!app.requestSingleInstanceLock()) {
     // A process Windows started for a toast click: it hands the click over (handOffToastAndQuit); open nothing here.
     if (launchedByToast(argv)) return toasts.awaitHandoff()
     if (launchedHidden(argv)) return
-    const path = openPathFromArgv(argv)
+    // A Jump List task's --uct-open, or a clicked `uct://` link (shared/deep-links.ts: one route of its table, never a URL).
+    const target = launchTarget(argv)
+    if (target.link !== 'none') log.record('deep-link', { outcome: target.link, start: 'running' })
+    const path = target.path
     if (openInApp) openInApp(path)
     else if (residency) residency.open()
     else if (main) focusExistingWindow(main)
@@ -264,6 +267,14 @@ if (!app.requestSingleInstanceLock()) {
     // The Jump List: the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
     if (process.platform === 'win32' && app.isPackaged) {
       try { app.setUserTasks(userTasks(process.execPath)) } catch { /* decoration */ }
+    }
+    // `uct://` links (shared/deep-links.ts): the installer registers the scheme (package.json build.protocols, removed by
+    // the uninstaller); the installed app registers it again at launch, so it points at this exe after an update or a
+    // move. Never a dev or proof run: it would point every uct:// link on the PC at that build (the Start Menu lesson).
+    if (process.platform === 'win32' && app.isPackaged && !debugRun) {
+      try {
+        if (!app.isDefaultProtocolClient(DEEP_LINK_SCHEME)) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
+      } catch { /* the installer's registration still stands */ }
     }
     // Windows Update restarts: reopen UCT after the reboot, like a browser (never after a crash or hang).
     if (restartedByWindows(process.argv)) log.record('launch-after-windows-restart')
@@ -484,7 +495,10 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     // A cold start from a Jump List task opens that path as the first page (the remembered tabs still come back).
-    const coldOpenPath = openPathFromArgv(process.argv) ?? pendingOpenPath
+    // A `uct://` link that started the app opens its page the same way (shared/deep-links.ts).
+    const coldTarget = launchTarget(process.argv)
+    if (coldTarget.link !== 'none') log.record('deep-link', { outcome: coldTarget.link, start: 'cold' })
+    const coldOpenPath = coldTarget.path ?? pendingOpenPath
     pendingOpenPath = null
     // After an update residency installed while the desk was hidden, come back hidden too (hidden-relaunch.ts).
     const hiddenMarker = join(app.getPath('userData'), 'relaunch-hidden.json')
