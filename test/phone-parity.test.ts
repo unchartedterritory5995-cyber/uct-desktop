@@ -32,11 +32,11 @@ describe('app paths (a notification target, a Jump List task)', () => {
 })
 
 describe('the Jump List', () => {
-  it('carries the phone apps\' four quick actions, each a valid app path', () => {
-    expect(JUMP_TASKS.map((t) => t.title)).toEqual(['Search', 'Alerts', 'Today', 'Charts'])
+  it('carries the phone apps\' quick actions and Morning Wire, each a valid app path', () => {
+    expect(JUMP_TASKS.map((t) => t.title)).toEqual(['Search', 'Alerts', 'Today', 'Morning Wire', 'Charts'])
     for (const t of JUMP_TASKS) expect(toAppPath(t.path)).toBe(t.path)
     const tasks = userTasks('C:\\Program Files\\UCT\\UCT Intelligence.exe')
-    expect(tasks).toHaveLength(4)
+    expect(tasks).toHaveLength(5)
     for (const t of tasks) {
       expect(t.program).toBe('C:\\Program Files\\UCT\\UCT Intelligence.exe')
       expect(openPathFromArgv([t.arguments])).not.toBeNull()
