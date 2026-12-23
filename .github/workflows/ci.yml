@@ -26,3 +26,6 @@ jobs:
       # Lane D3: the Keyboard shortcuts list's website keys are the website registry's, and no app key takes a website
       # chord unannounced (reads the public UCT-Dashboard master's app/src/pages/command/shortcutRegistry.js).
       - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-site-shortcuts.mjs
+      # Lane DK: the pages a uct:// link and the Jump List open are website pages, with `qa=` instructions the website
+      # applies (reads the public UCT-Dashboard master's lib/quickActions.js, lib/chartDeepLink.js, App.jsx).
+      - run: node scripts/check-site-links.mjs
