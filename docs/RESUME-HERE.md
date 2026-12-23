@@ -2,6 +2,41 @@
 
 Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a restart or a switch.
 
+## Shell polish (reload, find, shortcuts list, crash uploads), 0.1.24 candidate (2026-12-22, Lane D3; NOT released)
+
+- **Keys (one table, `src/main/windows/keys.ts`, built on `src/shared/page-keys.ts`):** F5 / Ctrl+R reload the tab
+  (the site restores the desk itself; unsaved text in the page asks "Reload anyway?", the error page retries instead,
+  a popped board's about:blank portal is never reloaded); Ctrl+F5 / Shift+F5 / Ctrl+Shift+R reload skipping the cache;
+  Ctrl+F find; F3 / Shift+F3 next / previous; Ctrl+/ the Keyboard shortcuts window. The tab keys are unchanged.
+- **Ctrl+F is the page's first:** the main process never takes it from a website page. The site preload
+  (`installFindKey`, src/preload/bridge.ts) listens on window and, after every page listener ran, asks for the bar only
+  if `defaultPrevented` is false, so the Notebook's own note Find (NoteEditorPage.jsx preventDefaults) keeps working.
+- **Find bar:** `src/main/windows/find-bar.ts` (a WebContentsView, `pages/find.html`, preload `find.js`; decisions in
+  `find-logic.ts`). Top right under the title bar, "3 of 12" / "No results", Enter / Shift+Enter, Esc. Closes on a tab
+  switch and on a real navigation. Pop-out windows with a website page get the same (`windows/popout-keys.ts`);
+  portal pop-outs (boards / widgets drawn by the main page) have no preload, so no find there (open item).
+- **Keyboard shortcuts:** `src/main/shortcut-list.ts` -> `pages/shortcuts.html` (`shortcuts-window.ts`): Help >
+  Keyboard shortcuts (shows Ctrl+/, display-only accelerator), the tray menu, Ctrl+/. App rows are checked against
+  keys.ts in `test/shell-keys.test.ts`; website rows name their declaration in the website's
+  `app/src/pages/command/shortcutRegistry.js` and **`scripts/check-site-shortcuts.mjs` (CI)** imports the website
+  MASTER's registry: it fails when a listed website key moved or is gone, and when an app key collides with a website
+  chord not in its `ACKNOWLEDGED` list (two today: `app.tab` is touch-tier only; **Ctrl+Shift+T = the website's Train Me
+  (`voice.trainMe`) is taken by Reopen closed tab since 0.1.15**: a website item to move Train Me).
+- **Crash uploads:** `src/main/crash-reports.ts`. `crashReporter.start` now uploads Crashpad minidumps to Sentry's
+  minidump endpoint of the SAME project the website's JS errors go to (Railway `SENTRY_DSN_WEB`, project
+  4512630614523904; `CRASH_REPORT_DSN` in config.ts). Fields of ours: `sentry[release]=uct-desktop@<v>`,
+  `sentry[environment]=production`, `sentry[tags][client]=desktop`; nothing else. Off when the member unticks "Send
+  crash reports" (Help menu + tray; `userData/crash-reports.json`), `UCT_DESKTOP_TELEMETRY=0`, any debug/proof run, the
+  telemetry kill switch (`enabled:false` -> `onDisabled` -> `setUploadToServer(false)`), or an unpackaged build.
+  Dumps still stay on the PC too. **Owner, in Sentry (project 4512630614523904):** keep "Store Native Crash Reports"
+  OFF (the dump is dropped after processing), keep the default data scrubbers ON (user names in paths), and turn on the
+  built-in **Electron** symbol server (Settings > Debug Files) so stacks are readable.
+- **Already there (ROUND-2 checked):** window placement restore on the right monitor / nearest one (placement.ts,
+  display.ts), Start with Windows (tray menu).
+- **Owner checks after 0.1.24 installs:** F5 on Charts keeps the layout; Ctrl+F on a long page ("3 of 12", Enter,
+  Esc); Ctrl+F inside a Notebook note opens the NOTE's find, not ours; Ctrl+/ shows the list; tray > untick Send crash
+  reports and it stays unticked after a restart.
+
 ## Toast clicks after Quit, 0.1.24 candidate (2026-12-22, Lane W2; NOT released)
 
 - **What:** a click on one of our toasts in Windows' Action Center (the body, View chart, Snooze 1 hour, Dismiss) now

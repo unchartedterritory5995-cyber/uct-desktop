@@ -4,12 +4,15 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { installShellProtocol, registerShellScheme } from './app-shell-protocol'
 import { registerBridgeHandlers } from './bridge/handlers'
-import { APP_USER_MODEL_ID, LAKE_MIRROR_ENABLED, ORIGIN, PARTITION, TRAY_RESIDENCY_ENABLED } from './config'
+import { APP_USER_MODEL_ID, CRASH_REPORT_DSN, LAKE_MIRROR_ENABLED, ORIGIN, PARTITION, TRAY_RESIDENCY_ENABLED } from './config'
+import { crashReporterOptions, createCrashPrefs, mayUpload } from './crash-reports'
+import { openShortcutsWindow } from './shortcuts-window'
+import { installPopoutKeys } from './windows/popout-keys'
 import { buildDiagnostics } from './diagnostics'
 import { createEventLog } from './event-log'
 import { applyEngineFlags, ENGINE_FLAGS_ENV, KEEP_RENDERER_ENV, resolveEngineFlags } from './engine-flags'
 import { createDeskVisibilityReporter } from './desk-visibility'
-import { buildMenuTemplate, performReset, resetStorages } from './menu'
+import { buildMenuTemplate, crashReportsItem, performReset, resetStorages } from './menu'
 import { installPolicy } from './policy/install'
 import { createQuitController, focusExistingWindow } from './quit'
 import { createRecovery, type RecoverableWindow } from './recovery'
@@ -57,9 +60,25 @@ if (!app.requestSingleInstanceLock()) {
   if (launchedByToast(process.argv)) handOffToastAndQuit()
   else app.quit()
 } else {
-  // Black box: crash dumps stay on this PC (nothing is uploaded) and lifecycle events go to a capped,
-  // scrubbed log, so an exit or crash leaves something to read. See event-log.ts.
-  crashReporter.start({ uploadToServer: false })
+  // Telemetry (telemetry.ts) and crash uploads are off for any run with a remote debugging port or an inspector (every
+  // proof and Playwright launch has one; a member's launch never does) and when UCT_DESKTOP_TELEMETRY=0, so
+  // measurement runs never count as member machines.
+  const debugRun = app.commandLine.hasSwitch('remote-debugging-port') ||
+    process.argv.some((a) => a.startsWith('--remote-debugging-port') || a.startsWith('--inspect'))
+  const telemetryOn = process.env.UCT_DESKTOP_TELEMETRY !== '0' && !debugRun
+  // Crash reports (crash-reports.ts, Lane D3): a native crash's dump goes to Sentry (the project the website's errors go
+  // to) unless the member turned it off, telemetry is off for this run, the server's kill switch said so, or the build is
+  // not installed. Dumps always stay on this PC too, and lifecycle events go to a capped, scrubbed log, so an exit or
+  // crash leaves something to read (the black box, event-log.ts).
+  const crashPrefs = createCrashPrefs(join(app.getPath('userData'), 'crash-reports.json'), nodeStoreFs)
+  let crashKilled = false // the telemetry kill switch answered enabled:false this run
+  const crashUploads = (): boolean => !crashKilled && mayUpload({ memberAllows: crashPrefs.allows(), telemetryOn, packaged: app.isPackaged })
+  crashReporter.start(crashReporterOptions(CRASH_REPORT_DSN, app.getVersion(), crashUploads()))
+  const setCrashReports = (on: boolean): void => {
+    crashPrefs.set(on)
+    crashReporter.setUploadToServer(crashUploads())
+    log.record('crash-reports', { on })
+  }
   const log = createEventLog({ dir: join(app.getPath('userData'), 'logs'), fs: nodeLogFs, now: () => Date.now() })
   const session0 = log.startSession(app.getVersion())
   // Engine flags for the renderer (engine-flags.ts, DT2): the JS preset is ON (UCT_DESKTOP_JSFLAGS=0 turns it off); the
@@ -87,14 +106,9 @@ if (!app.requestSingleInstanceLock()) {
     record: (fields) => log.record('launch-timing', fields),
     clock: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) },
   })
-  // Telemetry (telemetry.ts): enum-only lifecycle events to the website. Off for any run with a remote
-  // debugging port or an inspector (every proof and Playwright launch has one; a member's launch never
-  // does) and when UCT_DESKTOP_TELEMETRY=0, so measurement runs never count as member machines.
-  const debugRun = app.commandLine.hasSwitch('remote-debugging-port') ||
-    process.argv.some((a) => a.startsWith('--remote-debugging-port') || a.startsWith('--inspect'))
+  // Telemetry (telemetry.ts): enum-only lifecycle events to the website (off as above: debugRun / telemetryOn).
   // Tray residency (config.ts): on for members; a proof or debug run keeps close = quit unless it asks for the tray.
   const trayOn = TRAY_RESIDENCY_ENABLED && (!debugRun || process.env.UCT_DESKTOP_TRAY === '1')
-  const telemetryOn = process.env.UCT_DESKTOP_TELEMETRY !== '0' && !debugRun
   // A/B switches for the launch proof (launch-cold.mjs), honoured ONLY in a debug run: `late-show` waits for
   // the title bar page before showing the window, `no-preconnect` skips the early connection. Members never
   // have a debug port, so their launch always takes both improvements.
@@ -122,6 +136,11 @@ if (!app.requestSingleInstanceLock()) {
         now: () => Date.now(),
         randomHex32: () => randomBytes(16).toString('hex'),
         clock: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) },
+        onDisabled: () => {
+          crashKilled = true
+          crashReporter.setUploadToServer(false)
+          log.record('crash-reports', { on: false, by: 'server' })
+        },
       })
     : undefined
   telemetry?.noteLaunch()
@@ -454,7 +473,10 @@ if (!app.requestSingleInstanceLock()) {
       for (const ev of ['show', 'hide', 'minimize', 'restore', 'closed'] as const) w.on(ev as 'show', deskUpdate)
       deskUpdate()
     })
+    // F5, Ctrl+F, F3 and Ctrl+/ in popped-out windows (Lane D3; the main window's tabs answer them in main-window.ts).
+    const popoutKeys = installPopoutKeys({ origin: ORIGIN, mainWindow: () => mainWin?.win ?? null, openShortcuts: (w) => openShortcutsWindow(w) })
     app.on('web-contents-created', (_e, wc) => {
+      popoutKeys.onContents(wc)
       wc.on('did-finish-load', () => {
         const state = desk.current()
         if (state && !wc.isDestroyed() && wc.getURL().startsWith(ORIGIN)) wc.send(CHANNELS.deskVisibility, mainWin?.isBackground(wc) ? 'hidden' : state)
@@ -499,6 +521,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       stayHidden: () => (residency ? residency.isHidden() : startHidden),
+      onShortcutsList: () => openShortcutsWindow(mainWin?.win),
       // The main window reopens where the member left it (its own store; pop-outs keep desk-layout.json).
       placement: createElectronPlacement({ file: 'main-window.json', isName: (n) => n === MAIN_WINDOW_NAME }),
       showEarly: !proofAb.includes('late-show'),
@@ -593,6 +616,8 @@ if (!app.requestSingleInstanceLock()) {
             log.record('login-item', { on: item.checked })
           },
         },
+        crashReportsItem({ checked: crashPrefs.allows(), set: (on) => (setCrashReports(on), setAppMenu()) }),
+        { label: 'Keyboard shortcuts', click: () => openShortcutsWindow(win) },
         { type: 'separator' },
         { label: 'Quit', click: quitApp },
       ])
@@ -725,10 +750,14 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     const ses = session.fromPartition(PARTITION)
+    // Rebuilt when "Send crash reports" changes in the tray menu, so the two checkboxes agree.
+    function setAppMenu(): void {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(
         buildMenuTemplate({
           onQuit: quitApp,
+          onShortcuts: () => openShortcutsWindow(win),
+          crashReports: { checked: crashPrefs.allows(), set: setCrashReports },
           onAbout: () => void dialog.showMessageBox(win, { type: 'info', message: 'UCT Intelligence', detail: `Version ${app.getVersion()}` }),
           onCopyDiagnostics: () => {
             void Promise.all([ses.getCacheSize(), lakeMirror ? lakeMirror.summary().catch(() => null) : Promise.resolve(null)]).then(([cacheBytes, lake]) => {
@@ -791,6 +820,8 @@ if (!app.requestSingleInstanceLock()) {
         }),
       ),
     )
+    }
+    setAppMenu()
 
     // Crash and hang recovery for every tab. Only the first tab's recovery may close the pop-outs (as the
     // single site view always did); a background tab crashing must not take the member's boards down.
