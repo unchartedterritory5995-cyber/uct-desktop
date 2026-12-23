@@ -32,3 +32,11 @@ export function trayResidencyEnabled(env: Record<string, string | undefined>): b
   return env.UCT_DESKTOP_TRAY !== '0'
 }
 export const TRAY_RESIDENCY_ENABLED = trayResidencyEnabled(process.env)
+
+/**
+ * Where native crash reports go (Lane D3, crash-reports.ts): the Sentry project the website's JavaScript errors already
+ * go to (Railway `SENTRY_DSN_WEB`, api/services/sentry_forward.py), so a desktop crash and the page errors around it
+ * are in one place. A DSN only lets a client SEND events (Sentry ships them inside every browser and phone app); to
+ * move it, mint a new client key for the project in Sentry and replace this line. '' = no uploads.
+ */
+export const CRASH_REPORT_DSN = 'https://1eb77f27f5476c5c18a22346b0747ac4@o4512630612230144.ingest.us.sentry.io/4512630614523904'

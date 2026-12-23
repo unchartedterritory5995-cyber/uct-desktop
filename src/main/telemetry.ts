@@ -51,6 +51,8 @@ export interface TelemetryDeps {
   randomHex32: () => string
   clock: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void }
   flushDelayMs?: number
+  /** The server's kill switch answered `enabled: false` (once): index.ts stops crash uploads for the run too. */
+  onDisabled?: () => void
 }
 
 export const MAX_QUEUE = 50
@@ -156,6 +158,7 @@ export function createTelemetry(deps: TelemetryDeps) {
         stopped = true
         state.queue = []
         save()
+        deps.onDisabled?.()
         return
       }
       state.queue = state.queue.slice(batch.length)

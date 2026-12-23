@@ -23,3 +23,6 @@ jobs:
       # Owner rule 2026-12-20 (one change, every app): this contract must be vendored by the website and decided for
       # desktop, iOS and Android in its docs/native_capabilities.json. Reads the public UCT-Dashboard master.
       - run: node scripts/check-site-parity.mjs
+      # Lane D3: the Keyboard shortcuts list's website keys are the website registry's, and no app key takes a website
+      # chord unannounced (reads the public UCT-Dashboard master's app/src/pages/command/shortcutRegistry.js).
+      - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-site-shortcuts.mjs

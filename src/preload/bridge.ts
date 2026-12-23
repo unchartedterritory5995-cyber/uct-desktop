@@ -2,6 +2,7 @@ import { BRIDGE_VERSION, CAPABILITIES, CHANNELS, SITE_EVENTS, type AppUpdate, ty
 import { toAppPath } from '../shared/app-path'
 import { toAlertNotification, toBadgeCount } from '../shared/notify-shape'
 import { toLakeAsk, toLakeEnc } from '../shared/lake-ask'
+import { pageKeyAction, type KeyPress } from '../shared/page-keys'
 
 export interface IpcRendererLike {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>
@@ -96,6 +97,45 @@ export function buildBarBridge(ipc: IpcRendererLike, locationOrigin: string): Ba
       if (tabId(id) && typeof name === 'string') ipc.send(CHANNELS.barRenameTab, id, name.slice(0, 200))
     },
   }
+}
+
+export interface FindBridge {
+  /** The text in the find box: `next` false while typing, true for Enter / F3 / an arrow; `forward` false = previous. */
+  query(text: string, forward: boolean, next: boolean): void
+  /** Esc or the X. */
+  close(): void
+}
+
+/** The find bar page's bridge (Lane D3), only on the app-shell origin: its text and its close, nothing else. */
+export function buildFindBridge(ipc: IpcRendererLike, locationOrigin: string): FindBridge | null {
+  if (locationOrigin !== 'app-shell://shell') return null
+  return {
+    query: (text, forward, next) => {
+      if (typeof text === 'string') ipc.send(CHANNELS.findQuery, text.slice(0, 500), forward !== false, next === true)
+    },
+    close: () => ipc.send(CHANNELS.findClose),
+  }
+}
+
+export interface KeyTarget {
+  addEventListener(type: 'keydown', listener: (e: KeyboardEventLike) => void): void
+}
+export interface KeyboardEventLike extends KeyPress {
+  readonly defaultPrevented: boolean
+}
+
+/**
+ * Ctrl+F in a website page opens the app's find bar, but only if the PAGE left the key alone (Lane D3): this listener
+ * is on window (bubble), and it looks again after every page listener ran, so a page with its own Find (the Notebook's
+ * note editor calls preventDefault) keeps it. `later` is setTimeout in the preload.
+ */
+export function installFindKey(target: KeyTarget, send: () => void, later: (fn: () => void) => void): void {
+  target.addEventListener('keydown', (e) => {
+    if (pageKeyAction(e) !== 'find') return
+    later(() => {
+      if (!e.defaultPrevented) send()
+    })
+  })
 }
 
 export interface MenuBridge {

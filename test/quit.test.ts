@@ -189,13 +189,40 @@ describe('single instance', () => {
 })
 
 describe('app menu', () => {
-  const t = buildMenuTemplate({ onAbout() {}, onCopyDiagnostics() {}, onResetAppData() {}, onQuit() {} })
+  const crashSet: boolean[] = []
+  const shortcutsOpened: number[] = []
+  const t = buildMenuTemplate({
+    onAbout() {},
+    onCopyDiagnostics() {},
+    onResetAppData() {},
+    onQuit() {},
+    onShortcuts: () => void shortcutsOpened.push(1),
+    crashReports: { checked: true, set: (on) => void crashSet.push(on) },
+  })
+  const help = () => t.find((m) => m.label === 'Help')?.submenu as { label?: string; type?: string; checked?: boolean; accelerator?: string; registerAccelerator?: boolean; click?: (item: { checked: boolean }) => void }[]
   const roles = (label: string) => (t.find((m) => m.label === label)?.submenu as { role?: string }[]).map((i) => i.role)
   it('keeps the standard Edit roles so Ctrl+C and Ctrl+V work', () => {
     expect(roles('Edit')).toEqual(expect.arrayContaining(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']))
   })
   it('has no Alt+F4 accelerator, so closing a popped board only closes itself', () => {
-    expect(JSON.stringify(t)).not.toMatch(/Alt\+F4|accelerator/)
+    expect(JSON.stringify(t)).not.toMatch(/Alt\+F4/)
+  })
+  it('registers no accelerator: every key is answered in keys.ts / zoom.ts, a menu item only SHOWS one', () => {
+    const items = t.flatMap((m) => (m.submenu as { accelerator?: string; registerAccelerator?: boolean }[]) ?? [])
+    for (const i of items) if (i.accelerator) expect(i.registerAccelerator).toBe(false)
+  })
+  it('Help > Keyboard shortcuts shows Ctrl+/ and opens the list (Lane D3)', () => {
+    const row = help().find((i) => i.label === 'Keyboard shortcuts')!
+    expect(row.accelerator).toBe('Ctrl+/')
+    row.click!({ checked: false })
+    expect(shortcutsOpened).toEqual([1])
+  })
+  it('Help > Send crash reports is a checkbox with the member\'s choice, and passes the new choice on (Lane D3)', () => {
+    const row = help().find((i) => i.label === 'Send crash reports')!
+    expect(row.type).toBe('checkbox')
+    expect(row.checked).toBe(true)
+    row.click!({ checked: false })
+    expect(crashSet).toEqual([false])
   })
   it('does not offer websql', () => {
     expect(resetStorages(true) as string[]).not.toContain('websql')

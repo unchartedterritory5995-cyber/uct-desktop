@@ -20,6 +20,11 @@ export const SHELL_FILES: Readonly<Record<string, ShellFile>> = Object.freeze(
     'instrument-sans.woff2': { file: 'instrument-sans.woff2', type: 'font/woff2' }, // the website's typeface
     'newtab.html': { file: 'newtab.html', type: 'text/html; charset=utf-8' },
     'newtab.js': { file: 'newtab.js', type: 'text/javascript; charset=utf-8' },
+    // Lane D3: the find bar (Ctrl+F) and the Keyboard shortcuts window (Ctrl+/).
+    'find.html': { file: 'find.html', type: 'text/html; charset=utf-8' },
+    'find.js': { file: 'find.js', type: 'text/javascript; charset=utf-8' },
+    'shortcuts.html': { file: 'shortcuts.html', type: 'text/html; charset=utf-8' },
+    'shortcuts.js': { file: 'shortcuts.js', type: 'text/javascript; charset=utf-8' },
   }),
 )
 
@@ -62,6 +67,11 @@ export function isBarSender(event: ShellSenderEvent): boolean {
 /** The sender check for the tab menu's answer: only the top frame of menu.html. */
 export function isMenuSender(event: ShellSenderEvent): boolean {
   return isPageSender(event, '/menu.html')
+}
+
+/** The sender check for the find bar's text and Esc: only the top frame of find.html. */
+export function isFindSender(event: ShellSenderEvent): boolean {
+  return isPageSender(event, '/find.html')
 }
 
 /** The sender check for `openPage`: only the top frame of the new-tab page. */

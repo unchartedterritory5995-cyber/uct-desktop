@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src app-shell://shell; script-src app-shell://shell">
+<title>Find in page</title>
+<style>
+  /* Find in page (Lane D3): the same graphite panel as the tab menu (menu.html), dark on every theme as the website's
+     menus are. The view is exactly the panel's size, top right of the page, so the page stays usable around it. */
+  @font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url(app-shell://shell/instrument-sans.woff2) format("woff2"); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+  form { box-sizing: border-box; height: 100%; margin: 0; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 12px;
+    border: 1px solid #383b41; border-top: 0; border-radius: 0 0 10px 10px; background: #111214;
+    font: 500 13px "Instrument Sans", "Segoe UI", system-ui, sans-serif; color: #ededed; }
+  input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0; border: 0; outline: none; background: transparent; color: #f8f7f3; font: inherit; user-select: text; cursor: text; }
+  input::placeholder { color: #75757c; }
+  output { flex: 0 0 auto; padding: 0 8px; color: #93939a; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  output.none { color: #e0837a; }
+  .sep { flex: 0 0 1px; height: 20px; background: #2a2c31; margin: 0 2px; }
+  button { flex: 0 0 30px; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #a9a59b; outline: none; }
+  button:hover, button:focus-visible { background: #1a1b1f; color: #dcbb5e; }
+  button:disabled { opacity: 0.4; background: transparent; color: #a9a59b; }
+  button svg { width: 16px; height: 16px; }
+</style>
+</head>
+<body>
+<form id="bar" role="search" aria-label="Find in page" autocomplete="off">
+  <input id="text" type="text" spellcheck="false" placeholder="Find in page" aria-label="Find in page">
+  <output id="count" aria-live="polite"></output>
+  <span class="sep" aria-hidden="true"></span>
+  <button id="prev" type="button" title="Previous (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button id="next" type="button" title="Next (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+  <button id="close" type="button" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</form>
+<script src="app-shell://shell/find.js"></script>
+</body>
+</html>

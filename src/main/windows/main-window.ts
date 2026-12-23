@@ -28,6 +28,9 @@ import { headerValue, makeRetryHandler, wireLoadEvents } from './wiring'
 import { zoomAction } from './zoom'
 import { createTabMenuView } from './tab-menu'
 import { tabMenuItems } from './tab-menu-items'
+import { createFindBar } from './find-bar'
+import { shellKeyAction } from './keys'
+import { reloadPlan } from '../../shared/page-keys'
 import { cleanTabName, createClosedTabs, createTabModel, iconFor, NEW_TAB_PAGES, pagePath, savedTabs, tabLabel, type SavedTabs } from './tabs'
 
 export type ErrorKind = 'origin-error' | 'network-error' | 'crash' | 'reset'
@@ -96,6 +99,8 @@ export interface MainWindowOptions {
   saveTabs?: (tabs: SavedTabs) => void
   /** The whole desk's visibility now (desk-visibility.ts), sent to the tab that comes on screen. */
   deskState?: () => DeskVisibility | null | undefined
+  /** Ctrl+/ (Lane D3): open the Keyboard shortcuts window. */
+  onShortcutsList?: () => void
 }
 
 /** The main window's name in its placement store. */
@@ -255,6 +260,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     tabMenu.close()
     for (const t of tabs.values()) t.view?.setBounds(rects.site)
     barView.setBounds(rects.bar)
+    findBar.relayout()
   }
   for (const e of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const) {
     win.on(e as 'resize', relayout)
@@ -263,9 +269,35 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   // ---- a tab's right-click menu ----
   const tabMenu = createTabMenuView(win, BAR_HEIGHT, (contents) =>
     contents.on('before-input-event', (event, input) => {
-      if (onShortcut(input)) event.preventDefault() // the tab keys work with the menu up, and take it away
+      if (onShortcut(input, 'shell')) event.preventDefault() // the tab keys work with the menu up, and take it away
     }),
   )
+
+  // ---- find in page (Lane D3): Ctrl+F's bar, over the active tab, under the title bar ----
+  const findBar = createFindBar(
+    {
+      win,
+      top: () => {
+        const [width, height] = win.getContentSize()
+        return layoutRects({ width, height }, fullScreen.isHtml()).site.y
+      },
+      target: () => {
+        const s = activeTab().site
+        return s && !s.isDestroyed() ? s : null
+      },
+    },
+    (contents) =>
+      contents.on('before-input-event', (event, input) => {
+        if (onShortcut(input, 'shell')) event.preventDefault() // every app key works from the find box too
+      }),
+  )
+  // A website page saw a Ctrl+F it left alone (the site preload): only the tab on screen opens the bar.
+  const onFindOpen = (event: Electron.IpcMainEvent): void => {
+    const s = activeTab().site
+    if (!s || event.sender !== s || event.senderFrame?.parent !== null || !s.getURL().startsWith(ORIGIN)) return
+    findBar.open()
+  }
+  ipcMain.on(CHANNELS.findOpen, onFindOpen)
   setTimeout(() => {
     if (!win.isDestroyed() && !quitting) tabMenu.warm()
   }, MENU_WARM_MS)
@@ -369,7 +401,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       if (t.id === model.active() && !site.isDestroyed()) site.focus()
     })
     site.on('before-input-event', (event, input) => {
-      if (onShortcut(input)) event.preventDefault()
+      if (onShortcut(input, 'site')) event.preventDefault()
       else if (zoomAction(input)) for (const ms of ZOOM_READS_MS) setTimeout(() => void readTop(), ms)
     })
     // A crashed or closed tab view must never linger in the list.
@@ -387,9 +419,12 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   }
 
   /** Puts the active tab on screen; the others are hidden and throttled (the site goes quiet in them). */
+  let shownTab = -1
   function show(): void {
     tabMenu.close() // the tabs are changing under it
     const t = activeTab()
+    if (t.id !== shownTab) findBar.close() // find belongs to the page it was opened on
+    shownTab = t.id
     realize(t)
     // A background tab is told the desk is hidden: the website's idle mode (quotes, polling) pauses in it,
     // and it catches up the moment it comes back on screen.
@@ -516,7 +551,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       if (!tabs.has(id)) return
       if (action === 'original') rename(id, null)
       else if (action === 'duplicate') duplicateTab(id)
-      else if (action === 'reload' && site && !site.isDestroyed()) site.reload()
+      else if (action === 'reload' && site && !site.isDestroyed()) reloadTab(t, false)
       else if (action === 'close') closeTab(id)
       else if (action === 'closeOthers') closeTabs(id, model.ids().filter((other) => other !== id))
       else if (action === 'closeRight') closeTabs(id, model.ids().slice(model.ids().indexOf(id) + 1))
@@ -539,31 +574,68 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     if (model.select(id)) show()
   }
 
-  // ---- keyboard: the usual tab keys, from whichever tab has focus ----
-  function onShortcut(input: Electron.Input): boolean {
-    if (input.type !== 'keyDown') return false
-    const ctrl = input.control && !input.meta
-    const key = input.key
-    if (ctrl && !input.alt && !input.shift && (key === 't' || key === 'T')) return newTab(), true
-    if (ctrl && !input.alt && input.shift && (key === 't' || key === 'T')) return reopenTab(), true
-    if (ctrl && !input.alt && !input.shift && (key === 'w' || key === 'W' || key === 'F4')) return closeTab(model.active()), true
-    if (ctrl && !input.alt && key === 'Tab') return model.cycle(input.shift ? -1 : 1), show(), true
-    if (ctrl && !input.alt && !input.shift && key === 'PageDown') return model.cycle(1), show(), true
-    if (ctrl && !input.alt && !input.shift && key === 'PageUp') return model.cycle(-1), show(), true
-    if (ctrl && !input.alt && !input.shift && /^[1-9]$/.test(key)) {
-      if (model.selectIndex(Number(key)) != null) show()
-      return true
-    }
-    if (input.alt && !input.control && !input.shift && (key === 'ArrowLeft' || key === 'ArrowRight')) {
-      const h = activeTab().site?.navigationHistory
-      if (h && key === 'ArrowLeft' && h.canGoBack()) h.goBack()
-      if (h && key === 'ArrowRight' && h.canGoForward()) h.goForward()
-      return true
+  // ---- keyboard: the usual tab keys, from whichever tab has focus (keys.ts is the table) ----
+  // `from`: 'site' is a tab's own contents. Ctrl+F there is the page's first (its own Find wins; the site preload opens
+  // ours when the page leaves the key alone), so it is only taken here from the app's own views ('shell').
+  function onShortcut(input: Electron.Input, from: 'site' | 'shell'): boolean {
+    const k = shellKeyAction(input)
+    if (!k) return false
+    switch (k.action) {
+      case 'new-tab':
+        return newTab(), true
+      case 'reopen-tab':
+        return reopenTab(), true
+      case 'close-tab':
+        return closeTab(model.active()), true
+      case 'next-tab':
+        return model.cycle(1), show(), true
+      case 'prev-tab':
+        return model.cycle(-1), show(), true
+      case 'go-to-tab':
+        if (model.selectIndex(k.n!) != null) show()
+        return true
+      case 'back':
+      case 'forward': {
+        const h = activeTab().site?.navigationHistory
+        if (h && k.action === 'back' && h.canGoBack()) h.goBack()
+        if (h && k.action === 'forward' && h.canGoForward()) h.goForward()
+        return true
+      }
+      case 'reload':
+      case 'reload-hard':
+        reloadTab(activeTab(), k.action === 'reload-hard')
+        return true
+      case 'find':
+        if (from === 'site') return false
+        findBar.open()
+        return true
+      case 'find-next':
+      case 'find-prev':
+        findBar.step(k.action === 'find-next')
+        return true
+      case 'shortcuts':
+        options.onShortcutsList?.()
+        return true
     }
     return false
   }
+
+  // F5 / Ctrl+R (Lane D3). A website page reloads in place: the site brings back the member's desk, tabs, chart and
+  // settings itself, as after any reload. The app's error page tries again (its own Try again). Unsaved text in the
+  // page asks first (askLeave), as closing its tab does.
+  const reloadingTabs = new Set<number>()
+  function reloadTab(t: Tab, hard: boolean): void {
+    const site = t.site
+    if (!site || site.isDestroyed()) return
+    const plan = reloadPlan(site.getURL(), ORIGIN, APP_SHELL_ORIGIN)
+    if (plan === 'retry') return t.guard?.retry()
+    if (plan !== 'reload') return
+    reloadingTabs.add(site.id)
+    if (hard) site.reloadIgnoringCache()
+    else site.reload()
+  }
   bar.on('before-input-event', (event, input) => {
-    if (onShortcut(input)) event.preventDefault()
+    if (onShortcut(input, 'shell')) event.preventDefault()
   })
 
   // ---- the active tab's top color: the tab and the page under it are one surface ----
@@ -733,6 +805,19 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
   // ---- a tab's X while its page asks to stay (unsaved text) ----
   // Registered here, ahead of index.ts's quit listener: a tab closed by its X is never a quit.
   const askLeave = (site: WebContents, event: Electron.Event): void => {
+    if (reloadingTabs.has(site.id)) {
+      reloadingTabs.delete(site.id)
+      const reload =
+        dialog.showMessageBoxSync(win, {
+          type: 'question',
+          message: 'This page has unsaved text. Reload anyway?',
+          buttons: ['Reload', 'Keep it'],
+          defaultId: 1,
+          cancelId: 1,
+        }) === 0
+      if (reload) event.preventDefault() // preventDefault lets the unload go ahead
+      return
+    }
     if (!closingTabs.has(site.id)) return
     const leave =
       dialog.showMessageBoxSync(win, {
@@ -749,6 +834,12 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     }
   }
   tabListeners.push(({ site }) => site.on('will-prevent-unload', (e) => askLeave(site, e)))
+  // A reload that started (no unsaved text asked) is over: a later leave is not this reload's question.
+  tabListeners.push(({ site }) =>
+    site.on('did-start-navigation', (d) => {
+      if (d.isMainFrame && !d.isSameDocument) reloadingTabs.delete(site.id)
+    }),
+  )
 
   const sendState = (): void => {
     if (win.isDestroyed()) return
@@ -823,6 +914,8 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     for (const t of tabs.values()) t.guard?.dispose()
     offTheme()
     ipcMain.removeListener(CHANNELS.retry, onRetry)
+    ipcMain.removeListener(CHANNELS.findOpen, onFindOpen)
+    findBar.dispose()
     ipcMain.removeListener(CHANNELS.barBack, onBack)
     ipcMain.removeListener(CHANNELS.barForward, onForward)
     ipcMain.removeListener(CHANNELS.barNewTab, onNewTab)

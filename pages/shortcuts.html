@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src app-shell://shell; script-src app-shell://shell">
+<title>Keyboard shortcuts</title>
+<style>
+  /* Keyboard shortcuts (Lane D3): the website's graphite and gold, one quiet column. Esc closes the window. */
+  @font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url(app-shell://shell/instrument-sans.woff2) format("woff2"); }
+  html { background: #0d0e10; color-scheme: dark; }
+  body { margin: 0; padding: 22px 26px 26px; font: 400 13px "Instrument Sans", "Segoe UI", system-ui, sans-serif; color: #ededed; user-select: none; cursor: default; }
+  h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; color: #f8f7f3; }
+  .sub { margin: 0 0 18px; color: #93939a; font-size: 12.5px; }
+  h2 { margin: 20px 0 6px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #dcbb5e; }
+  .note { margin: -2px 0 8px; color: #93939a; font-size: 12px; line-height: 1.45; }
+  dl { margin: 0; border: 1px solid #24262b; border-radius: 10px; background: #111214; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 16px; padding: 8px 12px; border-top: 1px solid #1d1f23; }
+  .row:first-child { border-top: 0; }
+  dt { flex: 0 0 210px; }
+  dd { flex: 1 1 auto; margin: 0; color: #d6d5d0; line-height: 1.4; }
+  kbd { display: inline-block; min-width: 14px; padding: 2px 6px; border: 1px solid #383b41; border-bottom-width: 2px; border-radius: 5px; background: #1a1b1f; color: #f1efe8; font: 500 11.5px "Instrument Sans", "Segoe UI", system-ui, sans-serif; text-align: center; }
+  .or { margin: 0 5px; color: #75757c; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<h1>Keyboard shortcuts</h1>
+<p class="sub">UCT Intelligence for Windows</p>
+<main id="list"></main>
+<script src="app-shell://shell/shortcuts.js"></script>
+</body>
+</html>

@@ -45,6 +45,11 @@ export const CHANNELS = {
   // The tab menu's page: the action picked, or '' when dismissed.
   menuPick: 'uct:menu-pick',
   newTabOpen: 'uct:new-tab-open',
+  // Lane D3 (shell keys; no bridge method, the site never calls these): the site preload saw a Ctrl+F the page left
+  // alone (findOpen); the find bar's page sends its text (findQuery: text, forward, next) and Esc (findClose).
+  findOpen: 'uct:find-open',
+  findQuery: 'uct:find-query',
+  findClose: 'uct:find-close',
 } as const
 
 export interface DesktopInfo {

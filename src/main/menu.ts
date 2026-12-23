@@ -5,6 +5,10 @@ export interface MenuActions {
   onCopyDiagnostics(): void
   onResetAppData(): void
   onQuit(): void
+  /** Help > Keyboard shortcuts (Lane D3). Ctrl+/ is answered in keys.ts, so the menu only shows the key. */
+  onShortcuts(): void
+  /** Help > Send crash reports (Lane D3): the member's choice, on by default (crash-reports.ts). */
+  crashReports: { checked: boolean; set(on: boolean): void }
 }
 
 // Zoom is owned by windows/zoom.ts, so no zoom roles appear here.
@@ -26,13 +30,21 @@ export function buildMenuTemplate(a: MenuActions): MenuItemConstructorOptions[] 
     {
       label: 'Help',
       submenu: [
+        { label: 'Keyboard shortcuts', accelerator: 'Ctrl+/', registerAccelerator: false, click: a.onShortcuts },
+        { type: 'separator' },
         { label: 'About UCT Intelligence', click: a.onAbout },
         { label: 'Copy Diagnostics', click: a.onCopyDiagnostics },
+        crashReportsItem(a.crashReports),
         { type: 'separator' },
         { label: 'Reset app data...', click: a.onResetAppData },
       ],
     },
   ]
+}
+
+/** The "Send crash reports" checkbox, the same in the Help menu and the tray menu. */
+export function crashReportsItem(c: MenuActions['crashReports']): MenuItemConstructorOptions {
+  return { label: 'Send crash reports', type: 'checkbox', checked: c.checked, click: (item) => c.set(item.checked) }
 }
 
 /** Storage cleared by "Reset app data". Cookies (the sign-in) are a separate choice. */
