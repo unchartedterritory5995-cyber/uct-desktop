@@ -20,8 +20,8 @@ Last updated 2026-11-12 ~19:50 CT by an agent session. Read this first after a r
   keys.ts in `test/shell-keys.test.ts`; website rows name their declaration in the website's
   `app/src/pages/command/shortcutRegistry.js` and **`scripts/check-site-shortcuts.mjs` (CI)** imports the website
   MASTER's registry: it fails when a listed website key moved or is gone, and when an app key collides with a website
-  chord not in its `ACKNOWLEDGED` list (two today: `app.tab` is touch-tier only; **Ctrl+Shift+T = the website's Train Me
-  (`voice.trainMe`) is taken by Reopen closed tab since 0.1.15**: a website item to move Train Me).
+  chord not in its `ACKNOWLEDGED` list (one today: `app.tab` is touch-tier only). The old Ctrl+Shift+T clash (Reopen
+  closed tab vs the website's Train Me) is closed: the website moved Train Me to Ctrl+Shift+X on 2026-12-22.
 - **Crash uploads:** `src/main/crash-reports.ts`. `crashReporter.start` now uploads Crashpad minidumps to Sentry's
   minidump endpoint of the SAME project the website's JS errors go to (Railway `SENTRY_DSN_WEB`, project
   4512630614523904; `CRASH_REPORT_DSN` in config.ts). Fields of ours: `sentry[release]=uct-desktop@<v>`,

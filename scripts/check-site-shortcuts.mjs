@@ -19,9 +19,8 @@ const REGISTRY = 'app/src/pages/command/shortcutRegistry.js'
 export const ACKNOWLEDGED = Object.freeze({
   // app.tab is the TOUCH tier's (iPad / phone hardware keyboard): it never acts at desktop width, where Ctrl+1-9 are tabs.
   'go-to-tab app.tab': 'touch tier only on the website',
-  // Pre-existing since the title-bar tabs (0.1.15): Ctrl+Shift+T reopens a closed tab, as in every browser, so the
-  // website's Train Me chord never reaches a page in the desktop app. Open item for the website (pick another chord).
-  'reopen-tab voice.trainMe': 'browser key wins; website to move Train Me',
+  // (2026-12-22) 'reopen-tab voice.trainMe' is gone: the website moved Train Me from Ctrl+Shift+T to Ctrl+Shift+X
+  // (UCT-Dashboard #6080), so Reopen closed tab no longer takes a website key.
 })
 
 const CODES = { '/': 'Slash', '`': 'Backquote', '=': 'Equal', '-': 'Minus', Tab: 'Tab', F3: 'F3', F4: 'F4', F5: 'F5', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', PageUp: 'PageUp', PageDown: 'PageDown', Escape: 'Escape' }
