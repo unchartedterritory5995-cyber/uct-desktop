@@ -190,6 +190,7 @@ describe('single instance', () => {
 
 describe('app menu', () => {
   const crashSet: boolean[] = []
+  const hotkeySet: boolean[] = []
   const shortcutsOpened: number[] = []
   const t = buildMenuTemplate({
     onAbout() {},
@@ -198,6 +199,7 @@ describe('app menu', () => {
     onQuit() {},
     onShortcuts: () => void shortcutsOpened.push(1),
     crashReports: { checked: true, set: (on) => void crashSet.push(on) },
+    globalHotkey: { checked: false, set: (on) => void hotkeySet.push(on) },
   })
   const help = () => t.find((m) => m.label === 'Help')?.submenu as { label?: string; type?: string; checked?: boolean; accelerator?: string; registerAccelerator?: boolean; click?: (item: { checked: boolean }) => void }[]
   const roles = (label: string) => (t.find((m) => m.label === label)?.submenu as { role?: string }[]).map((i) => i.role)
@@ -223,6 +225,14 @@ describe('app menu', () => {
     expect(row.checked).toBe(true)
     row.click!({ checked: false })
     expect(crashSet).toEqual([false])
+  })
+  it('Help > the global shortcut is an unticked checkbox by default, and passes the new choice on (Lane DK)', () => {
+    const row = help().find((i) => i.label?.startsWith('Ctrl+Alt+U'))!
+    expect(row.type).toBe('checkbox')
+    expect(row.checked).toBe(false)
+    expect(row.accelerator).toBeUndefined()
+    row.click!({ checked: true })
+    expect(hotkeySet).toEqual([true])
   })
   it('does not offer websql', () => {
     expect(resetStorages(true) as string[]).not.toContain('websql')
