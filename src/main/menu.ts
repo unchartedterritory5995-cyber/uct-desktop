@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import { GLOBAL_HOTKEY_MENU_LABEL } from './global-hotkey'
 
 export interface MenuActions {
   onAbout(): void
@@ -9,6 +10,8 @@ export interface MenuActions {
   onShortcuts(): void
   /** Help > Send crash reports (Lane D3): the member's choice, on by default (crash-reports.ts). */
   crashReports: { checked: boolean; set(on: boolean): void }
+  /** Help > "Ctrl+Alt+U opens UCT search (from any app)" (Lane DK): off by default (global-hotkey.ts). */
+  globalHotkey: { checked: boolean; set(on: boolean): void }
 }
 
 // Zoom is owned by windows/zoom.ts, so no zoom roles appear here.
@@ -35,6 +38,7 @@ export function buildMenuTemplate(a: MenuActions): MenuItemConstructorOptions[] 
         { label: 'About UCT Intelligence', click: a.onAbout },
         { label: 'Copy Diagnostics', click: a.onCopyDiagnostics },
         crashReportsItem(a.crashReports),
+        globalHotkeyItem(a.globalHotkey),
         { type: 'separator' },
         { label: 'Reset app data...', click: a.onResetAppData },
       ],
@@ -45,6 +49,12 @@ export function buildMenuTemplate(a: MenuActions): MenuItemConstructorOptions[] 
 /** The "Send crash reports" checkbox, the same in the Help menu and the tray menu. */
 export function crashReportsItem(c: MenuActions['crashReports']): MenuItemConstructorOptions {
   return { label: 'Send crash reports', type: 'checkbox', checked: c.checked, click: (item) => c.set(item.checked) }
+}
+
+/** The global shortcut's checkbox, the same in the Help menu and the tray menu. The label names the key, so it is not
+ *  also an accelerator (that would be a second, window-only, registration). */
+export function globalHotkeyItem(c: MenuActions['globalHotkey']): MenuItemConstructorOptions {
+  return { label: GLOBAL_HOTKEY_MENU_LABEL, type: 'checkbox', checked: c.checked, click: (item) => c.set(item.checked) }
 }
 
 /** Storage cleared by "Reset app data". Cookies (the sign-in) are a separate choice. */

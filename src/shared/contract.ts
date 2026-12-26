@@ -2,7 +2,7 @@
 // test/surface.test.ts keeps this file and that JSON in step. No method here accepts a URL.
 
 export const BRIDGE_VERSION = 1
-export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror', 'lake-index', 'badge', 'alert-notify', 'quick-actions', 'notification-actions'] as const
+export const CAPABILITIES = ['window-state', 'before-quit', 'desk-visibility', 'site-events', 'app-update', 'disk-space', 'lake-mirror', 'lake-index', 'badge', 'alert-notify', 'quick-actions', 'notification-actions', 'recent-symbols'] as const
 
 /** The only names the website may report (telemetry plan 5.1). Anything else is dropped, in the
  * preload AND in the main process. The shell turns them into enum-only telemetry events. */
@@ -28,6 +28,8 @@ export const CHANNELS = {
   setBadge: 'uct:set-badge',
   showNotification: 'uct:show-notification',
   openPath: 'uct:open-path',
+  // Lane DK: the page's recently viewed tickers, for the Jump List's "Recent tickers" ([] = forget them)
+  setRecentSymbols: 'uct:set-recent-symbols',
   retry: 'uct:retry',
   barBack: 'uct:bar-back',
   // Title bar tabs (2026-12-13): only bar.html may send these, only the new-tab page may send newTabOpen.
@@ -116,6 +118,9 @@ export interface UctDesktop {
   showNotification(n: AlertNotification): Promise<boolean>
   /** Called with { path } when the shell asks this page to open a path. While nothing listens, the page loads the path. */
   onOpenPath(cb: (e: OpenPath) => void): Unsubscribe
+  /** The member's recently viewed tickers, newest first (the phones' quickActions.setRecent): the Jump List shows the
+   *  first six under "Recent tickers", each opening its chart. [] forgets them (sign-out). Only tickers cross. */
+  setRecentSymbols(symbols: string[]): void
 }
 
 const FEATURE_METHODS: Record<string, string[]> = {
@@ -132,6 +137,7 @@ const FEATURE_METHODS: Record<string, string[]> = {
   'quick-actions': ['onOpenPath'],
   // No method (like the phone apps): the page puts the buttons on showNotification, and the shell runs them itself.
   'notification-actions': [],
+  'recent-symbols': ['setRecentSymbols'],
 }
 
 /** True only when the bridge exists, lists the capability, and has the functions that back it. */

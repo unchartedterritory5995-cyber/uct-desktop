@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, session, Tray, webContents } from 'electron'
+import { app, autoUpdater, BrowserWindow, clipboard, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, session, Tray, webContents } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { release } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import { buildDiagnostics } from './diagnostics'
 import { createEventLog } from './event-log'
 import { applyEngineFlags, ENGINE_FLAGS_ENV, KEEP_RENDERER_ENV, resolveEngineFlags } from './engine-flags'
 import { createDeskVisibilityReporter } from './desk-visibility'
-import { buildMenuTemplate, crashReportsItem, performReset, resetStorages } from './menu'
+import { buildMenuTemplate, crashReportsItem, globalHotkeyItem, performReset, resetStorages } from './menu'
 import { installPolicy } from './policy/install'
 import { createQuitController, focusExistingWindow } from './quit'
 import { createRecovery, type RecoverableWindow } from './recovery'
@@ -28,7 +28,8 @@ import { createTelemetry, netCode, reasonCode } from './telemetry'
 import { autoUpdater as appUpdater } from 'electron-updater'
 import { createAppUpdateHub } from './app-update'
 import { checkMinShell, classifyUpdateError, createUpdateController, type UpdaterLike } from './updates'
-import { openPathFromArgv } from '../shared/app-path'
+import { DEEP_LINK_SCHEME, launchTarget } from '../shared/deep-links'
+import { createGlobalHotkey, createHotkeyPrefs, GLOBAL_HOTKEY_LABEL, GLOBAL_HOTKEY_MENU_LABEL, searchPathHere } from './global-hotkey'
 import { createAlertNotifier, runToast } from './alert-notifier'
 import {
   ACTIVATION_WAIT_MS, createToastBook, createToastRouter, HANDOFF_WAIT_MS, launchedByToast, leaveHandoff, newToastTag,
@@ -36,7 +37,7 @@ import {
 } from './toast-activation'
 import { createAlertActionRunner } from './alert-actions'
 import { badgeBitmap, badgeDescription } from './badge'
-import { userTasks } from './jump-list'
+import { createRecentStore, jumpList } from './jump-list'
 import { leaveHiddenMarker, takeHiddenMarker } from './hidden-relaunch'
 import { withAppMarker } from './user-agent'
 import { rmSync } from 'node:fs'
@@ -218,7 +219,10 @@ if (!app.requestSingleInstanceLock()) {
     // A process Windows started for a toast click: it hands the click over (handOffToastAndQuit); open nothing here.
     if (launchedByToast(argv)) return toasts.awaitHandoff()
     if (launchedHidden(argv)) return
-    const path = openPathFromArgv(argv)
+    // A Jump List task's --uct-open, or a clicked `uct://` link (shared/deep-links.ts: one route of its table, never a URL).
+    const target = launchTarget(argv)
+    if (target.link !== 'none') log.record('deep-link', { outcome: target.link, start: 'running' })
+    const path = target.path
     if (openInApp) openInApp(path)
     else if (residency) residency.open()
     else if (main) focusExistingWindow(main)
@@ -261,9 +265,35 @@ if (!app.requestSingleInstanceLock()) {
       const ses0 = session.fromPartition(PARTITION)
       ses0.setUserAgent(withAppMarker(ses0.getUserAgent(), app.getVersion()))
     } catch { /* best effort: the server still knows Electron's own marker */ }
-    // The Jump List: the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
-    if (process.platform === 'win32' && app.isPackaged) {
-      try { app.setUserTasks(userTasks(process.execPath)) } catch { /* decoration */ }
+    // The Jump List: "Recent tickers" (the site's, capability `recent-symbols`; kept in userData so a launch draws them
+    // at once) above the phone apps' quick actions (jump-list.ts). Installed builds only (a dev run's exe is electron.exe).
+    const recentStore = createRecentStore(join(app.getPath('userData'), 'recent-symbols.json'), nodeStoreFs)
+    const drawJumpList = (): void => {
+      if (process.platform !== 'win32' || !app.isPackaged) return
+      try {
+        const removed = app.getJumpListSettings().removedItems.map((i) => i.args ?? '')
+        const result = app.setJumpList(jumpList(process.execPath, recentStore.get(), removed))
+        if (result !== 'ok') {
+          log.record('jump-list', { result })
+          app.setJumpList(jumpList(process.execPath, [], removed)) // the tasks alone, whatever Windows refused
+        }
+      } catch { /* decoration */ }
+    }
+    drawJumpList()
+    // One redraw per burst of symbol switches; [] (sign-out) at once.
+    let jumpTimer: NodeJS.Timeout | undefined
+    const setRecentSymbols = (list: string[]): void => {
+      if (!recentStore.set(list)) return
+      clearTimeout(jumpTimer)
+      jumpTimer = setTimeout(drawJumpList, list.length ? 1000 : 0)
+    }
+    // `uct://` links (shared/deep-links.ts): the installer registers the scheme (package.json build.protocols, removed by
+    // the uninstaller); the installed app registers it again at launch, so it points at this exe after an update or a
+    // move. Never a dev or proof run: it would point every uct:// link on the PC at that build (the Start Menu lesson).
+    if (process.platform === 'win32' && app.isPackaged && !debugRun) {
+      try {
+        if (!app.isDefaultProtocolClient(DEEP_LINK_SCHEME)) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
+      } catch { /* the installer's registration still stands */ }
     }
     // Windows Update restarts: reopen UCT after the reboot, like a browser (never after a crash or hang).
     if (restartedByWindows(process.argv)) log.record('launch-after-windows-restart')
@@ -405,6 +435,7 @@ if (!app.requestSingleInstanceLock()) {
         drawBadge()
       },
       showNotification: (n) => notifier.notify(n),
+      setRecentSymbols,
       // the website's device store keeps a floor of this volume free (its own storage lives in userData)
       getDiskSpace: diskSpace,
       ...(lakeMirror ? { getLakePiece: (ask) => lakeMirror.readPiece(ask), getLakeIndex: (enc) => lakeMirror.readIndex(enc) } : {}),
@@ -484,7 +515,10 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     // A cold start from a Jump List task opens that path as the first page (the remembered tabs still come back).
-    const coldOpenPath = openPathFromArgv(process.argv) ?? pendingOpenPath
+    // A `uct://` link that started the app opens its page the same way (shared/deep-links.ts).
+    const coldTarget = launchTarget(process.argv)
+    if (coldTarget.link !== 'none') log.record('deep-link', { outcome: coldTarget.link, start: 'cold' })
+    const coldOpenPath = coldTarget.path ?? pendingOpenPath
     pendingOpenPath = null
     // After an update residency installed while the desk was hidden, come back hidden too (hidden-relaunch.ts).
     const hiddenMarker = join(app.getPath('userData'), 'relaunch-hidden.json')
@@ -557,6 +591,21 @@ if (!app.requestSingleInstanceLock()) {
       const site = created.site
       if (site && !site.isDestroyed()) site.send(CHANNELS.openPath, path)
     }
+    // The global shortcut (global-hotkey.ts): off unless the member turned it on; Ctrl+Alt+U from any app brings the
+    // desk forward and opens search over the page on screen. Given back to Windows at quit.
+    const hotkey = createGlobalHotkey({
+      shortcuts: globalShortcut,
+      prefs: createHotkeyPrefs(join(app.getPath('userData'), 'global-hotkey.json'), nodeStoreFs),
+      onPress: () => openInApp?.(searchPathHere(created.site?.getURL(), ORIGIN)),
+      onTaken: () => void dialog.showMessageBox({ type: 'info', message: `${GLOBAL_HOTKEY_LABEL} is already used by another app`, detail: 'UCT left it alone. Close the other app (or change its shortcut), then turn this on again.' }),
+      record: (e, f) => log.record(e, f),
+    })
+    hotkey.start()
+    app.once('will-quit', () => hotkey.release())
+    const setHotkey = (on: boolean): void => {
+      hotkey.set(on)
+      setAppMenu()
+    }
     let resetting = false
     main = win
     const quitApp = () => {
@@ -617,6 +666,7 @@ if (!app.requestSingleInstanceLock()) {
           },
         },
         crashReportsItem({ checked: crashPrefs.allows(), set: (on) => (setCrashReports(on), setAppMenu()) }),
+        globalHotkeyItem({ checked: hotkey.active(), set: setHotkey }),
         { label: 'Keyboard shortcuts', click: () => openShortcutsWindow(win) },
         { type: 'separator' },
         { label: 'Quit', click: quitApp },
@@ -758,6 +808,7 @@ if (!app.requestSingleInstanceLock()) {
           onQuit: quitApp,
           onShortcuts: () => openShortcutsWindow(win),
           crashReports: { checked: crashPrefs.allows(), set: setCrashReports },
+          globalHotkey: { checked: hotkey.active(), set: setHotkey },
           onAbout: () => void dialog.showMessageBox(win, { type: 'info', message: 'UCT Intelligence', detail: `Version ${app.getVersion()}` }),
           onCopyDiagnostics: () => {
             void Promise.all([ses.getCacheSize(), lakeMirror ? lakeMirror.summary().catch(() => null) : Promise.resolve(null)]).then(([cacheBytes, lake]) => {
@@ -807,6 +858,7 @@ if (!app.requestSingleInstanceLock()) {
                         // the history lake copy (DT1) is app data too: removed whether or not this build runs the mirror
                         await (lakeMirror ? lakeMirror.reset() : clearLakeDir(join(app.getPath('userData'), 'lake')))
                         consent.clear() // a denied microphone is asked about again
+                        if (cookies) setRecentSymbols([]) // signed out: the Jump List forgets the member's tickers
                       },
                       loadSite: () => created.guard.retry(),
                     },

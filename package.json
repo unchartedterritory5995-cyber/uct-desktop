@@ -35,6 +35,14 @@
       "dist/**/*",
       "package.json"
     ],
+    "protocols": [
+      {
+        "name": "UCT Intelligence link",
+        "schemes": [
+          "uct"
+        ]
+      }
+    ],
     "win": {
       "target": [
         "dir",
