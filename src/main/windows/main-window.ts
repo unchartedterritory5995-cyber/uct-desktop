@@ -11,6 +11,7 @@ import {
   barColor,
   barScript,
   barState,
+  under,
   createFullScreenController,
   createSiteCloser,
   forceTitle,
@@ -126,12 +127,90 @@ const TOP_Y = 1
 // Read from the page, as plain rgb() strings the app validates: the color at the top edge under the tabs (the
 // active tab wears it), the side rail's color at its top, and the rail's right edge line laid over that color
 // (the bar draws both over the back/forward corner, so the rail runs to the top of the window).
-const READ_TOP = `(() => {
-  // Any CSS color (rgb(), color(srgb ...), oklab(), with alpha) to the opaque rgb() it paints over black, read
-  // back from a 1 px canvas: the app parses only rgb().
+// A window that opens over the page (the symbol search, a settings window) lays a see-through sheet over all of it.
+// That sheet is not the page's color: the colors are read UNDER it, and the sheet itself goes to the bar, which lays the
+// same one over the tabs (owner 12-30: the tab went black and the strip stayed bright over a dimmed light page).
+const DIM_LIB = `
+  const covers = (el) => {
+    if (getComputedStyle(el).position !== 'fixed') return false
+    const r = el.getBoundingClientRect()
+    return r.left <= 1 && r.top <= 1 && r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1
+  }
   const cv = document.createElement('canvas')
   cv.width = cv.height = 1
   const g = cv.getContext('2d', { willReadFrequently: true })
+  const pixel = (c) => {
+    g.clearRect(0, 0, 1, 1)
+    g.fillStyle = 'rgba(0, 0, 0, 0)'
+    g.fillStyle = c
+    g.fillRect(0, 0, 1, 1)
+    return g.getImageData(0, 0, 1, 1).data
+  }
+  const seen = (el) => {
+    let o = 1
+    for (; el; el = el.parentElement) o *= parseFloat(getComputedStyle(el).opacity)
+    return o
+  }
+  /** The sheets over the page at a point (top one first), and what stands under them. */
+  const under = (x, y) => {
+    const sheets = []
+    let rest = document.elementsFromPoint(x, y)
+    for (let i = 0; i < rest.length; i++) {
+      let sheet = rest[i]
+      while (sheet && !covers(sheet)) sheet = sheet.parentElement
+      if (!sheet) continue
+      const d = pixel(getComputedStyle(sheet).backgroundColor)
+      if (d[3] >= 250) break // a full page of its own, not a sheet over one
+      const a = (d[3] / 255) * seen(sheet)
+      if (a > 0.01) sheets.push([d[0], d[1], d[2], a])
+      rest = rest.filter((el) => !sheet.contains(el))
+      i = -1
+    }
+    return { sheets, el: rest[0] || null }
+  }
+  /** Several sheets as one: 'r,g,b,a', or '' with none. */
+  const dimOf = (sheets) => {
+    let c = [0, 0, 0], a = 0
+    for (const [r, gr, b, sa] of [...sheets].reverse()) {
+      const na = sa + a * (1 - sa)
+      c = [r, gr, b].map((v, i) => (v * sa + c[i] * a * (1 - sa)) / na)
+      a = na
+    }
+    return a ? c.map(Math.round).join(',') + ',' + a.toFixed(3) : ''
+  }`
+
+// Answers when a sheet over the page comes or goes, so the bar follows at once and not at the next poll. It looks only
+// after something that can open or close one (a key, a press, focus, a new child of <body>), once the page has drawn.
+const WATCH_DIM = (last: string): string => `(() => {
+  if (!window.__uctDim) {
+    ${DIM_LIB}
+    const w = { done: null, last: '' }
+    const look = () => {
+      if (!w.done) return
+      if (dimOf(under(Math.min(240, innerWidth - 1), ${TOP_Y}).sheets) === w.last) return
+      const done = w.done
+      w.done = null
+      done(true)
+    }
+    let queued = false
+    const soon = () => {
+      if (queued) return
+      queued = true
+      requestAnimationFrame(() => setTimeout(() => { queued = false; look() }, 0))
+      setTimeout(look, 260) // a sheet that fades in or out
+    }
+    for (const t of ['keydown', 'pointerup', 'focusin']) addEventListener(t, soon, { capture: true, passive: true })
+    if (document.body) new MutationObserver(soon).observe(document.body, { childList: true })
+    w.wait = (last) => new Promise((done) => { if (w.done) w.done(false); w.last = last; w.done = done; soon() })
+    window.__uctDim = w
+  }
+  return window.__uctDim.wait(${JSON.stringify(last)})
+})()`
+
+const READ_TOP = `(() => {
+  ${DIM_LIB}
+  // Any CSS color (rgb(), color(srgb ...), oklab(), with alpha) to the opaque rgb() it paints over black, read
+  // back from a 1 px canvas: the app parses only rgb().
   const alpha = (c) => {
     g.clearRect(0, 0, 1, 1)
     g.fillStyle = '#000'
@@ -154,11 +233,13 @@ const READ_TOP = `(() => {
     }
     return document.body ? opaque(getComputedStyle(document.body).backgroundColor) : ''
   }
-  const top = paint(document.elementFromPoint(Math.min(240, innerWidth - 1), ${TOP_Y}))
+  const at = under(Math.min(240, innerWidth - 1), ${TOP_Y})
+  const top = paint(at.el)
+  const dim = dimOf(at.sheets)
   // Sizes go out in whole SCREEN pixels, as this page draws them at its own zoom.
   const dpr = devicePixelRatio
   let rail = null, line = null, w = null, lw = null, open = false
-  for (let el = document.elementFromPoint(30, 1); el; el = el.parentElement) {
+  for (let el = under(30, 1).el; el; el = el.parentElement) {
     const r = el.getBoundingClientRect()
     if (r.left > 1 || r.right > 260) break
     // The rail pops open over the page on hover (a fixed panel, 60 -> 200px): the corner keeps what it read at rest.
@@ -185,7 +266,7 @@ const READ_TOP = `(() => {
       break
     }
   }
-  return JSON.stringify({ top, rail, line, w, lw, dpr, open })
+  return JSON.stringify({ top, dim, rail, line, w, lw, dpr, open })
 })()`
 const TOP_POLL_MS = 1500
 /** After a zoom key the page re-lays out within a frame or two: read it then, not at the next poll. */
@@ -640,6 +721,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
 
   // ---- the active tab's top color: the tab and the page under it are one surface ----
   let tabBg: string | null = null
+  let dim = '' // the sheet over the page, 'r,g,b,a' ('' with none)
   let railBg: string | null = null
   let railLine: string | null = null
   let railWidth: number | null = null
@@ -652,7 +734,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     const site = activeTab().site
     if (!site || site.isDestroyed() || site.isLoading()) return
     const value: unknown = await site.executeJavaScript(READ_TOP).catch(() => null)
-    let read: { top?: unknown; rail?: unknown; line?: unknown; w?: unknown; lw?: unknown; dpr?: unknown; open?: unknown } = {}
+    let read: { top?: unknown; dim?: unknown; rail?: unknown; line?: unknown; w?: unknown; lw?: unknown; dpr?: unknown; open?: unknown } = {}
     try {
       const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null
       if (parsed && typeof parsed === 'object') read = parsed as typeof read
@@ -669,9 +751,25 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     // line and width), so hovering the rail changes nothing up here.
     const open = read.open === true
     const next = [asHex(read.top), open ? railBg : asHex(read.rail), open ? railLine : asHex(read.line), open ? railWidth : w, open ? lineWidth : lw] as const
+    const nextDim = typeof read.dim === 'string' ? read.dim : ''
+    if (nextDim !== dim) {
+      dim = nextDim
+      pushBar()
+    }
+    watchDim(site)
     if (next[0] === tabBg && next[1] === railBg && next[2] === railLine && next[3] === railWidth && next[4] === lineWidth) return
     ;[tabBg, railBg, railLine, railWidth, lineWidth] = next
     pushBar()
+  }
+  // One question at a time waits in the page for the sheet to change; asking again (every read does) answers the last
+  // one "no". So a page that reloads or goes away is simply asked again.
+  function watchDim(site: WebContents): void {
+    site
+      .executeJavaScript(WATCH_DIM(dim))
+      .catch(() => null)
+      .then((changed: unknown) => {
+        if (changed === true && !site.isDestroyed() && activeTab().site === site) void readTop()
+      })
   }
   const topTimer = setInterval(() => void readTop(), TOP_POLL_MS)
 
@@ -688,6 +786,7 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
       bg: colorrefToCss(colors.caption),
       fg: colorrefToCss(colors.text),
       canAdd: model.canAdd(),
+      dim,
       tabBg,
       railBg,
       railLine,
@@ -710,9 +809,10 @@ export function createMainWindow(options: MainWindowOptions = {}): MainWindow {
     })
     void bar.executeJavaScript(barScript(state)).catch(() => undefined)
     // The native window buttons wear the bar's color.
-    if (state.bar !== overlayColor && !win.isDestroyed()) {
-      overlayColor = state.bar
-      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: state.bar, symbolColor: state.fg })
+    const buttons = under(state.bar, state.dim)
+    if (buttons !== overlayColor && !win.isDestroyed()) {
+      overlayColor = buttons
+      win.setTitleBarOverlay({ height: BAR_HEIGHT, color: buttons, symbolColor: under(state.fg, state.dim) })
     }
   }
   // 'did-finish-load' can still report isLoading(), which pushBar skips: push again once loading has stopped,

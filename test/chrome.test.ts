@@ -11,6 +11,7 @@ import {
   makeBarHandler, makeMenuPickHandler, makeRenameHandler, makeTabMenuHandler,
   barColor,
   WINDOW_TITLE,
+  under,
 } from '../src/main/windows/chrome'
 import { APP_SHELL_ORIGIN, isBarSender, isNewTabSender, resolveShellFile, SHELL_FILES } from '../src/main/app-shell'
 import { MAX_TABS } from '../src/main/windows/tabs'
@@ -53,7 +54,7 @@ describe('bar state', () => {
   })
   it('has a fixed shape with strict booleans', () => {
     const s = barState({ canGoBack: true, bg: '#101012', fg: '#ffffff' })
-    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'fg', 'line', 'lineWidth', 'rail', 'railWidth', 'tabs'])
+    expect(Object.keys(s).sort()).toEqual(['bar', 'bg', 'canAdd', 'canGoBack', 'canGoForward', 'dim', 'fg', 'line', 'lineWidth', 'rail', 'railWidth', 'tabs'])
     expect(barState({ canGoBack: 'yes' as never, bg: '#101012', fg: '#ffffff' }).canGoBack).toBe(false)
     expect(barState({ canGoBack: false, canGoForward: 1 as never, bg: '#101012', fg: '#ffffff' }).canGoForward).toBe(false)
   })
@@ -73,6 +74,15 @@ describe('bar state', () => {
     expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: '#16161a' }).bg).toBe('#16161a')
     expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: 'red;}' }).bg).toBe('#101012')
     expect(barState({ canGoBack: false, bg: '#101012', fg: '#ffffff', tabBg: null }).bg).toBe('#101012')
+  })
+  it('the sheet a window lays over the page reaches the bar only as a plain see-through color', () => {
+    const at = (dim: unknown) => barState({ canGoBack: false, bg: '#faf6f1', fg: '#000000', dim: dim as string }).dim
+    expect(at('6,8,11,0.500')).toBe('rgba(6, 8, 11, 0.500)')
+    for (const bad of ['', null, undefined, '6,8,11,1', '6,8,11,1.000', '6,8,11,0.000', '300,0,0,0.5', 'red', '6,8,11,0.5);}x{']) expect(at(bad)).toBe(null)
+  })
+  it('the native window buttons wear the bar color under that sheet', () => {
+    expect(under('#ffffff', 'rgba(0, 0, 0, 0.500)')).toBe('#808080')
+    expect(under('#ffffff', null)).toBe('#ffffff')
   })
   it('the bar is the site color a step toward the text color', () => {
     expect(barColor('#000000', '#ffffff')).toBe('#0d0d0d')
@@ -109,7 +119,7 @@ describe('bar state', () => {
   it('is pushed as JSON.stringify of that shape, never as markup', () => {
     const script = barScript(barState({ canGoBack: true, bg: '#101012', fg: '#ffffff', tabs: [{ id: 1, label: '</script>', icon: 'charts', active: true }] }))
     expect(script).toBe(
-      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","fg":"#ffffff","rail":null,"railWidth":60,"line":null,"lineWidth":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
+      'window.__uctBar && window.__uctBar({"canGoBack":true,"canGoForward":false,"bg":"#101012","bar":"#1c1c1e","dim":null,"fg":"#ffffff","rail":null,"railWidth":60,"line":null,"lineWidth":null,"tabs":[{"id":1,"label":"</script>","icon":"charts","active":true}],"canAdd":false})',
     )
   })
 })

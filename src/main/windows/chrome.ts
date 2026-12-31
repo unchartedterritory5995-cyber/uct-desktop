@@ -37,6 +37,8 @@ export interface BarState {
   canGoForward: boolean
   bg: string
   /** The bar itself: the site's background a step toward the text color. The native buttons wear it too. */
+  /** A window open over the page dims it: the same sheet goes over the bar. */
+  dim: string | null
   bar: string
   fg: string
   /** The site's side rail and its edge line, drawn over the back/forward corner; null: the bar's own color, no line. */
@@ -76,8 +78,23 @@ function barTab(t: unknown): BarTab | null {
   }
 }
 
+/** The sheet a window lays over the page, as the page reports it ('r,g,b,a'): a plain rgba() or null. Never a solid one. */
+export function dimColor(value: unknown): string | null {
+  const m = typeof value === 'string' ? /^(\d{1,3}),(\d{1,3}),(\d{1,3}),(0\.\d{1,3})$/.exec(value) : null
+  if (!m || [m[1], m[2], m[3]].some((v) => Number(v) > 255) || Number(m[4]) <= 0) return null
+  return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${m[4]})`
+}
+
+/** A plain hex color with that sheet over it (the native window buttons, which the bar page cannot draw over). */
+export function under(hex: string, dim: string | null): string {
+  const m = dim ? /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(dim) : null
+  if (!m || !HEX.test(hex)) return hex
+  const a = Number(m[4])
+  return `#${[1, 2, 3].map((i) => Math.round(parseInt(hex.slice(i * 2 - 1, i * 2 + 1), 16) * (1 - a) + Number(m[i]) * a).toString(16).padStart(2, '0')).join('')}`
+}
+
 /** The only data the bar page ever receives: booleans, two plain hex colors and up to MAX_TABS plain tabs. */
-export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; tabBg?: string | null; railBg?: string | null; railLine?: string | null; railWidth?: number | null; lineWidth?: number | null }): BarState {
+export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg: string; fg: string; tabs?: unknown[]; canAdd?: boolean; dim?: string | null; tabBg?: string | null; railBg?: string | null; railLine?: string | null; railWidth?: number | null; lineWidth?: number | null }): BarState {
   const tabs = (Array.isArray(input.tabs) ? input.tabs : []).map(barTab).filter((t): t is BarTab => t !== null).slice(0, MAX_TABS)
   const bar = barColor(input.bg, input.fg)
   return {
@@ -86,6 +103,7 @@ export function barState(input: { canGoBack: boolean; canGoForward?: boolean; bg
     // The active tab wears the color at the top of its page when the app could read it (a plain hex only).
     bg: typeof input.tabBg === 'string' && HEX.test(input.tabBg) ? input.tabBg : HEX.test(input.bg) ? input.bg : DEFAULT_BG,
     bar,
+    dim: dimColor(input.dim),
     fg: HEX.test(input.fg) ? input.fg : DEFAULT_FG,
     rail: typeof input.railBg === 'string' && HEX.test(input.railBg) ? input.railBg : null,
     railWidth: typeof input.railWidth === 'number' && Number.isFinite(input.railWidth) && input.railWidth >= 24 && input.railWidth <= 160 ? input.railWidth : RAIL_WIDTH,
