@@ -307,6 +307,7 @@ window.__uctBar = (state) => {
   root.setProperty('--bg', String(state.bg))
   root.setProperty('--bar', String(state.bar))
   root.setProperty('--fg', String(state.fg))
+  root.setProperty('--dim', state.dim ? String(state.dim) : 'transparent')
   if (state.rail) root.setProperty('--rail', String(state.rail))
   else root.removeProperty('--rail')
   railNow = { width: state.railWidth, line: state.lineWidth }
