@@ -19,6 +19,12 @@ const REGISTRY = 'app/src/pages/command/shortcutRegistry.js'
 export const ACKNOWLEDGED = Object.freeze({
   // app.tab is the TOUCH tier's (iPad / phone hardware keyboard): it never acts at desktop width, where Ctrl+1-9 are tabs.
   'go-to-tab app.tab': 'touch tier only on the website',
+  // (2026-12-30) `chart.hiddenFind` / `chart.hiddenTab` only HEAR the find keys and never prevent them: a chart kept hidden
+  // is left out of the find that follows. Ctrl+F still reaches the page first (installFindKey). F3 does not: after Ctrl+F
+  // the hidden charts are out already; a find opened with F3 alone can match a hidden chart's text.
+  'find chart.hiddenFind': 'the website only listens; the page hears Ctrl+F before the app opens its bar',
+  'find-next chart.hiddenTab': 'the website only listens; Ctrl+F already left the hidden charts out',
+  'find-prev chart.hiddenTab': 'the website only listens; Ctrl+F already left the hidden charts out',
   // (2026-12-22) 'reopen-tab voice.trainMe' is gone: the website moved Train Me from Ctrl+Shift+T to Ctrl+Shift+X
   // (UCT-Dashboard #6080), so Reopen closed tab no longer takes a website key.
 })
